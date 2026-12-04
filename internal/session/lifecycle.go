@@ -266,8 +266,16 @@ func (s *Session) markClosed() {
 	s.monitorStopped = true
 	if s.exitCh == nil {
 		s.exitCh = make(chan struct{})
+		close(s.exitCh)
+		return
 	}
-	close(s.exitCh)
+	// markExited may already have closed Done when the pane died just before
+	// Close; closing it twice would panic.
+	select {
+	case <-s.exitCh:
+	default:
+		close(s.exitCh)
+	}
 }
 
 // cleanupFailed removes resources after a failed start. The tmux session may or

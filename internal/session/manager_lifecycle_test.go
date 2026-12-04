@@ -240,7 +240,9 @@ func TestClosePersistsRemoval(t *testing.T) {
 	ctx := context.Background()
 	m, _ := newTestManager(t)
 	keep := addSession(t, m, "keep", "/k", true, time.Now())
-	drop := addSession(t, m, "drop", "/d", true, time.Now())
+	drop := addSession(t, m, "drop", "/d", false, time.Now())
+	// Exit first: markExited closes Done, and Close must not close it again.
+	drop.markExited(1)
 	// An exited Session has no tmux session; Close still removes its metadata.
 	if err := m.Close(ctx, drop.meta.ID); err != nil {
 		t.Fatalf("close: %v", err)

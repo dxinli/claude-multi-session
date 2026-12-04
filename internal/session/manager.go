@@ -49,9 +49,9 @@ type Manager struct {
 	opts     Options
 	sessions map[string]*Session
 	metaPath string
-	// closeMu holds Sessions that Close is shutting down, so a name stays taken
-	// until the tmux kill finishes and metadata is removed.
-	closeMu sync.Mutex
+	// closing holds Sessions that Close is shutting down, so a name stays taken
+	// until the tmux kill finishes and metadata is removed. The guarded check
+	// and mark under m.mu makes concurrent Closes of one Session fail fast.
 	closing map[string]bool
 }
 
@@ -214,19 +214,21 @@ func (m *Manager) Rename(id, name string) error {
 // PTY and capture FIFO are closed, and the metadata is removed, so the name is
 // free immediately.
 func (m *Manager) Close(ctx context.Context, id string) error {
-	// Close runs the tmux kill without m.mu, so other requests are not blocked.
-	// closeMu makes concurrent Closes of the same Session queue up.
-	m.closeMu.Lock()
-	defer m.closeMu.Unlock()
+	// The tmux kill runs without m.mu, so other requests are not blocked. A
+	// Session already being closed reports ErrNotFound, so two Closes of the
+	// same id do not both detach and kill.
 	m.mu.Lock()
 	s, ok := m.sessions[id]
-	if ok {
-		m.closing[id] = true
-	}
-	m.mu.Unlock()
 	if !ok {
+		m.mu.Unlock()
 		return ErrNotFound
 	}
+	if m.closing[id] {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	m.closing[id] = true
+	m.mu.Unlock()
 	s.close(ctx)
 	m.mu.Lock()
 	delete(m.sessions, id)
