@@ -49,6 +49,10 @@ type Manager struct {
 	opts     Options
 	sessions map[string]*Session
 	metaPath string
+	// closeMu holds Sessions that Close is shutting down, so a name stays taken
+	// until the tmux kill finishes and metadata is removed.
+	closeMu sync.Mutex
+	closing map[string]bool
 }
 
 // NewManager creates the state directory and restores persisted metadata.
@@ -85,12 +89,17 @@ func NewManager(opts Options) (*Manager, error) {
 		opts:     opts,
 		sessions: make(map[string]*Session),
 		metaPath: filepath.Join(opts.StateDir, "sessions.json"),
+		closing:  make(map[string]bool),
 	}
 	m.load()
 	return m, nil
 }
 
 // Create validates cwd, picks a unique Session Name, and starts the Session.
+//
+// A new Session first tries the requested name, or the Working Directory's base
+// name, as-is; if that name belongs to a Session that has not exited, a numeric
+// suffix is added. Names of exited Sessions are reusable.
 func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error) {
 	if strings.TrimSpace(cwd) == "" {
 		return nil, errors.New("必须指定工作目录")
@@ -125,9 +134,9 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 	if base == "" {
 		base = filepath.Base(abs)
 	}
-	var taken []string
-	for _, s := range m.sessions {
-		if s.Info().State != StateExited {
+	taken := m.liveNamesLocked()
+	for id := range m.closing {
+		if s, ok := m.sessions[id]; ok {
 			taken = append(taken, s.Meta().Name)
 		}
 	}
@@ -153,6 +162,78 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 	m.sessions[meta.ID] = s
 	m.persistLocked()
 	return s, nil
+}
+
+// liveNamesLocked returns the Session Names that a new Session cannot reuse:
+// every Session that has not exited. The caller holds m.mu.
+func (m *Manager) liveNamesLocked() []string {
+	taken := make([]string, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		name := s.Meta().Name
+		if s.hasExited() {
+			continue
+		}
+		taken = append(taken, name)
+	}
+	return taken
+}
+
+// Rename changes a Session's name. The name must be non-empty and unique among
+// Sessions that have not exited; renaming to the current name is a no-op.
+func (m *Manager) Rename(id, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok {
+		return ErrNotFound
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("会话名不能为空")
+	}
+	current := s.Meta().Name
+	if current == name {
+		return nil
+	}
+	for _, other := range m.liveNamesLocked() {
+		if other == name {
+			return fmt.Errorf("会话名已被占用: %s", name)
+		}
+	}
+	for id := range m.closing {
+		if other, ok := m.sessions[id]; ok && other.Meta().Name == name {
+			return fmt.Errorf("会话名已被占用: %s", name)
+		}
+	}
+	s.setName(name)
+	m.persistLocked()
+	return nil
+}
+
+// Close stops a Session and forgets it: the tmux session is killed, the Attach
+// PTY and capture FIFO are closed, and the metadata is removed, so the name is
+// free immediately.
+func (m *Manager) Close(ctx context.Context, id string) error {
+	// Close runs the tmux kill without m.mu, so other requests are not blocked.
+	// closeMu makes concurrent Closes of the same Session queue up.
+	m.closeMu.Lock()
+	defer m.closeMu.Unlock()
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	if ok {
+		m.closing[id] = true
+	}
+	m.mu.Unlock()
+	if !ok {
+		return ErrNotFound
+	}
+	s.close(ctx)
+	m.mu.Lock()
+	delete(m.sessions, id)
+	delete(m.closing, id)
+	m.persistLocked()
+	m.mu.Unlock()
+	return nil
 }
 
 // List returns all Sessions, oldest first.

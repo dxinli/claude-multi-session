@@ -143,7 +143,7 @@ func (s *Session) monitor() {
 	misses := 0
 	for range ticker.C {
 		s.mu.Lock()
-		done := s.exited
+		done := s.exited || s.monitorStopped
 		closed := s.closed
 		s.mu.Unlock()
 		if done {
@@ -240,6 +240,34 @@ func (s *Session) detach() {
 	if pipe != nil {
 		_ = pipe.Close()
 	}
+}
+
+// close stops the Attach PTY goroutines, kills the tmux session and removes the
+// capture FIFO. The Manager also drops the Session and its metadata.
+func (s *Session) close(ctx context.Context) {
+	s.markClosed()
+	s.detach()
+
+	killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	_ = s.mgr.opts.Runner.KillSession(killCtx, s.TmuxName())
+	cancel()
+
+	if s.pipe != "" {
+		_ = os.Remove(s.pipe)
+	}
+}
+
+// markClosed closes Done so a connected Attach sees the Session exit, and stops
+// the monitor without recording an exit code. The Manager removes the Session
+// from the list immediately after.
+func (s *Session) markClosed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.monitorStopped = true
+	if s.exitCh == nil {
+		s.exitCh = make(chan struct{})
+	}
+	close(s.exitCh)
 }
 
 // cleanupFailed removes resources after a failed start. The tmux session may or
