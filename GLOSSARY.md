@@ -22,6 +22,10 @@ _避免_：cwd、项目根、工作区
 **Session** 的生命周期位置：`running`、`attached` 或 `exited`。
 _避免_：状态码、status
 
+**Adopted Session**（收养会话）：
+没有元数据的 `cms_*` tmux 会话，服务启动对账时补建元数据并接管；它没有 **Claude Session ID**，只能以“新对话”重启。
+_避免_：孤儿、外来会话
+
 **Claude Session ID**（Claude 会话 ID）：
 `claude` 内部对话的标识，作为 `--session-id` 传入，`--resume` 时使用；重启后保持不变，“新对话”会换一个新值。
 _避免_：会话 uuid、恢复 id

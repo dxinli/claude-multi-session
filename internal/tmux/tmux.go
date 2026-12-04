@@ -138,6 +138,76 @@ func (r *Runner) ListSessions(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
+// SessionInfo is what ListSessionsDetail reads about one tmux session.
+type SessionInfo struct {
+	Name        string
+	CurrentPath string
+	Cols        int
+	Rows        int
+	// Dead reports a pane whose process exited (remain-on-exit keeps it).
+	Dead     bool
+	ExitCode int
+}
+
+// paneInfoFormat describes one session's pane. The current directory is last,
+// and the fields before it never contain a space, so a directory with spaces
+// still parses with a 5-way split. tmux does not expand \t in -F.
+const paneInfoFormat = "#{window_width} #{window_height} #{pane_dead} #{pane_dead_status} #{pane_current_path}"
+
+// ListSessionsDetail returns every tmux session on the socket with its pane's
+// current directory, window size and exit state. No server running means no
+// sessions.
+func (r *Runner) ListSessionsDetail(ctx context.Context) ([]SessionInfo, error) {
+	names, err := r.ListSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	infos := make([]SessionInfo, 0, len(names))
+	for _, name := range names {
+		info, err := r.sessionInfo(ctx, name)
+		if err != nil {
+			if isMissingSession(err) {
+				// The session was killed between the two commands; it is gone.
+				continue
+			}
+			return nil, err
+		}
+		info.Name = name
+		infos = append(infos, info)
+	}
+	return infos, nil
+}
+
+// sessionInfo reads one session's pane state.
+func (r *Runner) sessionInfo(ctx context.Context, name string) (SessionInfo, error) {
+	out, err := r.run(ctx, false, "display-message", "-p", "-t", name, paneInfoFormat)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	return parsePaneInfo(out)
+}
+
+// parsePaneInfo parses one paneInfoFormat line. An empty pane_dead_status makes
+// one empty field; the current directory is the remainder and may contain
+// spaces.
+func parsePaneInfo(out string) (SessionInfo, error) {
+	line := strings.TrimSuffix(out, "\n")
+	parts := strings.SplitN(line, " ", 5)
+	if len(parts) < 5 {
+		return SessionInfo{}, fmt.Errorf("解析 tmux 窗格信息失败: %q", line)
+	}
+	cols, _ := strconv.Atoi(parts[0])
+	rows, _ := strconv.Atoi(parts[1])
+	code, _ := strconv.Atoi(parts[3])
+	return SessionInfo{
+		CurrentPath: parts[4],
+		Cols:        cols,
+		Rows:        rows,
+		Dead:        parts[2] == "1",
+		ExitCode:    code,
+	}, nil
+}
+
 // SetSessionOptions applies the per-session options: no prefix, no status line,
 // no mouse, and remain-on-exit so a dead pane keeps its exit code.
 func (r *Runner) SetSessionOptions(ctx context.Context, name string) error {
@@ -162,28 +232,24 @@ func (r *Runner) SetSessionOptions(ctx context.Context, name string) error {
 // PaneDead returns whether the pane process has exited, and if so its exit
 // code. ok is false when the session does not exist.
 func (r *Runner) PaneDead(ctx context.Context, name string) (dead bool, exitCode int, ok bool, err error) {
-	out, err := r.run(ctx, false, "display-message", "-p", "-t", name, "#{pane_dead}:#{pane_dead_status}")
+	info, err := r.sessionInfo(ctx, name)
 	if err != nil {
-		if strings.Contains(err.Error(), ErrNoSession.Error()) ||
-			strings.Contains(err.Error(), "can't find session") ||
-			strings.Contains(err.Error(), "no server running") ||
-			strings.Contains(err.Error(), "error connecting") {
+		if isMissingSession(err) {
 			return false, 0, false, nil
 		}
 		return false, 0, false, err
 	}
-	parts := strings.SplitN(strings.TrimSpace(out), ":", 2)
-	dead = parts[0] == "1"
-	if dead && len(parts) == 2 {
-		exitCode, _ = strconv.Atoi(parts[1])
-	}
-	return dead, exitCode, true, nil
+	return info.Dead, info.ExitCode, true, nil
 }
 
-// CurrentPath returns the pane's current working directory.
-func (r *Runner) CurrentPath(ctx context.Context, name string) (string, error) {
-	out, err := r.run(ctx, false, "display-message", "-p", "-t", name, "#{pane_current_path}")
-	return strings.TrimSpace(out), err
+// isMissingSession reports an error caused by a tmux session or server that is
+// gone, which callers treat as "not there" rather than a failure.
+func isMissingSession(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, ErrNoSession.Error()) ||
+		strings.Contains(msg, "can't find session") ||
+		strings.Contains(msg, "no server running") ||
+		strings.Contains(msg, "error connecting")
 }
 
 // CapturePane returns the visible pane content with escape sequences.

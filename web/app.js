@@ -271,7 +271,7 @@
         // An exited Session offers restart; a running one only rename and close.
         (exited
           ? '<div class="restart-row">' +
-            '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>' +
+            (s.adopted ? '' : '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>') +
             '<button type="button" class="mini fresh" title="重启，从空对话开始">新对话</button>' +
             '</div>'
           : '') +
@@ -280,7 +280,7 @@
         '<button type="button" class="mini danger close" title="关闭">✕</button>' +
         '</div>';
       li.addEventListener('click', () => selectSession(s));
-      if (exited) {
+      if (exited && !s.adopted) {
         li.querySelector('.resume').addEventListener('click', (ev) => {
           ev.stopPropagation();
           restartSession(s, true);

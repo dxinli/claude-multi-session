@@ -24,3 +24,32 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestParsePaneInfo(t *testing.T) {
+	cases := []struct {
+		line string
+		want SessionInfo
+	}{
+		{
+			"120 36 0  /home/sakura/code",
+			SessionInfo{Cols: 120, Rows: 36, CurrentPath: "/home/sakura/code"},
+		},
+		{
+			// A dead pane carries its exit code; the directory may have spaces.
+			"80 24 1 3 /tmp/a b c",
+			SessionInfo{Cols: 80, Rows: 24, Dead: true, ExitCode: 3, CurrentPath: "/tmp/a b c"},
+		},
+	}
+	for _, c := range cases {
+		got, err := parsePaneInfo(c.line + "\n")
+		if err != nil {
+			t.Fatalf("parsePaneInfo(%q): %v", c.line, err)
+		}
+		if got != c.want {
+			t.Errorf("parsePaneInfo(%q) = %+v, want %+v", c.line, got, c.want)
+		}
+	}
+	if _, err := parsePaneInfo("120 36\n"); err == nil {
+		t.Error("parsePaneInfo accepted a short line")
+	}
+}

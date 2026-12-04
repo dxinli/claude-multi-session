@@ -40,6 +40,9 @@ type Meta struct {
 	Rows            int       `json:"rows"`
 	ExitCode        *int      `json:"exitCode,omitempty"`
 	ExitedAt        time.Time `json:"exitedAt,omitempty"`
+	// TmuxName is the tmux session name, set only for an adopted Session whose
+	// tmux session is not cms_<ID>. Normal Sessions derive it from ID.
+	TmuxName string `json:"tmuxName,omitempty"`
 }
 
 // Info is the Session view returned by the HTTP API.
@@ -53,6 +56,8 @@ type Info struct {
 	ExitCode     *int      `json:"exitCode,omitempty"`
 	Cols         int       `json:"cols"`
 	Rows         int       `json:"rows"`
+	// Adopted marks an Adopted Session, which has no conversation to resume.
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 // Subscriber is one Attach.
@@ -105,7 +110,14 @@ func newSession(m *Manager, meta Meta) *Session {
 func tmuxName(id string) string { return "cms_" + id }
 
 // TmuxName returns the tmux session name.
-func (s *Session) TmuxName() string { return tmuxName(s.meta.ID) }
+func (s *Session) TmuxName() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.meta.TmuxName != "" {
+		return s.meta.TmuxName
+	}
+	return tmuxName(s.meta.ID)
+}
 
 // Meta returns a copy of the metadata.
 func (s *Session) Meta() Meta {
@@ -166,6 +178,57 @@ func (s *Session) prepareRestart(claudePath string, resume bool, ringSize int) {
 	s.claudePath = claudePath
 }
 
+// markDeadPane records an exit found at service start: the pane died while the
+// service was down. Done is closed, so an Attach made after the restart sees the
+// exit frame instead of waiting forever.
+func (s *Session) markDeadPane(code int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exited = true
+	s.meta.ExitedAt = time.Now()
+	s.meta.ExitCode = &code
+	s.closeDoneLocked()
+}
+
+// closeDoneLocked closes Done exactly once. The caller holds s.mu.
+func (s *Session) closeDoneLocked() {
+	if s.exitCh == nil {
+		s.exitCh = make(chan struct{})
+		close(s.exitCh)
+		return
+	}
+	select {
+	case <-s.exitCh:
+	default:
+		close(s.exitCh)
+	}
+}
+
+// prepareReconnect turns a loaded Session into one ready to reconnect: the exit
+// flag and any exit record left by metadata are cleared and Replay starts empty,
+// since this process captured no Live Output yet (Reconcile fills it from
+// capture-pane). It is also used for an adopted Session.
+func (s *Session) prepareReconnect(ringSize int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exited = false
+	s.closed = false
+	s.monitorStopped = false
+	s.meta.ExitCode = nil
+	s.meta.ExitedAt = time.Time{}
+	s.exitCh = make(chan struct{})
+	s.ring = NewRing(ringSize)
+}
+
+// abandonAdopted marks an adopted Session exited without closing Done, after its
+// reconnect failed: the tmux session is not ours to kill, so it stays listed as
+// exited with no exit code until it is closed or pruned.
+func (s *Session) abandonAdopted() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exited = true
+}
+
 // Info returns the current Session view.
 func (s *Session) Info() Info {
 	s.mu.Lock()
@@ -186,6 +249,7 @@ func (s *Session) Info() Info {
 		LastOutputAt: s.last,
 		Cols:         s.meta.Cols,
 		Rows:         s.meta.Rows,
+		Adopted:      s.meta.TmuxName != "",
 	}
 	if s.meta.ExitCode != nil {
 		code := *s.meta.ExitCode
@@ -281,12 +345,7 @@ func (s *Session) markExited(code int) {
 	t := time.Now()
 	s.meta.ExitedAt = t
 	s.meta.ExitCode = &code
-	if s.exitCh != nil {
-		close(s.exitCh)
-	} else {
-		s.exitCh = make(chan struct{})
-		close(s.exitCh)
-	}
+	s.closeDoneLocked()
 }
 
 func clampSize(cols, rows int) (int, int) {

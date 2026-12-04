@@ -101,6 +101,18 @@ claude update
 - **重启**：已退出的会话下方有“重启”与“新对话”。“重启”用 `--resume` 接着原对话；“新对话”换新的 Claude Session ID，从空对话开始。运行中的会话不能重启。
 - 列表每 5 秒刷新一次；服务重启后列表来自 `sessions.json`。
 
+## 服务重启后会话的去向
+
+服务停止时 tmux 会话保持运行。下次启动时对账（`docs/DESIGN.md` §6）：
+
+- 仍在运行的会话回到列表，状态 `running`，打开即看到 `capture-pane` 回填的最后画面；
+- 服务停止期间 `claude` 退出了的会话显示 `exited` 与退出码；
+- tmux 会话已不存在的会话显示 `exited`；
+- 名字以 `cms_` 开头、没有元数据的 tmux 会话被收养，名字取自它的 pane 当前目录；这类会话没有 **Claude Session ID**，页面只提供“新对话”重启；
+- 退出超过 7 天的会话在启动时和之后每小时被清理。
+
+对账在 tmux 无法查询时跳过并记录日志，服务照常启动。手工验收：新建会话并输入几个字，`systemctl --user restart claude-multi-session`，刷新页面后会话仍在，终端先显示重启前的画面。
+
 ## 日志与状态
 
 - 日志：`journalctl --user -u claude-multi-session -f`
