@@ -178,7 +178,7 @@ func (s *Server) readClient(ctx context.Context, c *websocket.Conn, sess *sessio
 				return
 			}
 		case "resize":
-			if err := sess.Resize(ctx, msg.Cols, msg.Rows); err != nil {
+			if err := sess.Resize(msg.Cols, msg.Rows); err != nil {
 				return
 			}
 		}

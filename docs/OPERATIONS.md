@@ -48,7 +48,17 @@ claude --version
 claude update
 ```
 
-运行中的 **Session** 重启后才使用新版本。
+服务启动时会解析 `claude`（优先 `config.json` 的 `claudePath`，否则 `~/.local/bin/claude`、再否则 PATH），并把结果写回配置。运行中的 **Session** 重启后才使用新版本。
+
+## 验收真实 TUI
+
+自动化测试用桩程序代替 `claude`；真实 TUI 按下面步骤手工验收。
+
+1. 打开页面并登录，新建一个 **Session**，工作目录选一个项目根目录。
+2. 终端出现 `Claude Code v<版本>` 头部、输入框和状态行；颜色、光标正常；窗口焦点在页面上时顶部没有 `tmux focus-events off` 警告。
+3. 输入 `/shi`，补全列表应出现 `/ship` 与 `/steward (ship:steward)`。
+4. 按 Escape 关闭补全列表，**不要按回车**：执行 `/ship`、`/steward` 会产生提交、推送和长时间监视等副作用。
+5. 调整浏览器窗口大小，pane 尺寸跟随；刷新页面后 **Replay** 仍显示 TUI。
 
 ## 日志与状态
 

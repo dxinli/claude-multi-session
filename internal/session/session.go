@@ -3,12 +3,13 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 // Logger is the small logging surface used by the manager.
@@ -161,16 +162,21 @@ func (s *Session) WriteInput(b []byte) error {
 	return err
 }
 
-// Resize changes the Terminal Size and pins the pane to it.
-func (s *Session) Resize(ctx context.Context, cols, rows int) error {
+// Resize changes the Terminal Size by resizing the Attach PTY. The tmux window
+// follows its attached client, so the pane changes without a tmux command.
+func (s *Session) Resize(cols, rows int) error {
 	cols, rows = clampSize(cols, rows)
-	if err := s.mgr.opts.Runner.ResizeWindow(ctx, s.TmuxName(), cols, rows); err != nil {
-		return err
-	}
 	s.mu.Lock()
+	pt := s.ptyFile
+	closed := s.closed
 	s.meta.Cols = cols
 	s.meta.Rows = rows
 	s.mu.Unlock()
+	if !closed && pt != nil {
+		if err := pty.Setsize(pt, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}); err != nil {
+			return err
+		}
+	}
 	s.mgr.persist()
 	return nil
 }

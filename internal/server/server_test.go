@@ -23,6 +23,7 @@ import (
 
 	"github.com/dxinli/claude-multi-session/internal/config"
 	"github.com/dxinli/claude-multi-session/internal/session"
+	"github.com/dxinli/claude-multi-session/internal/shell"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
 	"github.com/dxinli/claude-multi-session/web"
 )
@@ -78,7 +79,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stub := "exec env CMS_STUB_MAIN=1 " + tmux.QuoteSingle(exe)
+	stub := "exec env CMS_STUB_MAIN=1 " + shell.Quote(exe)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := &config.Config{Token: "test-token", StateDir: stateDir, Port: 0}

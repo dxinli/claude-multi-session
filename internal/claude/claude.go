@@ -1,4 +1,5 @@
-// Package claude locates and inspects the claude CLI.
+// Package claude locates and inspects the claude CLI, and builds the shell
+// command that runs its TUI in a Session pane.
 package claude
 
 import (
@@ -6,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/dxinli/claude-multi-session/internal/shell"
 )
 
 // ResolvePath returns the path of the claude executable. A non-empty
@@ -40,4 +43,17 @@ func isExecutable(path string) bool {
 		return false
 	}
 	return st.Mode()&0o111 != 0
+}
+
+// PaneCommand returns the tmux pane command that starts the claude TUI with the
+// given Claude Session ID in the working directory cwd. tmux runs the string
+// with /bin/sh -c, so every argument is quoted for that shell with shell.Quote.
+//
+// PATH is unset first so a service started by systemd finds the login shell's
+// PATH instead of the unit's minimal one. The login shell also loads the user's
+// startup files, which is where Interactive Commands such as /ship come from.
+func PaneCommand(path, sessionID, cwd string) string {
+	inner := `cd ` + shell.Quote(cwd) + " && exec " + shell.Quote(path) +
+		" --session-id " + shell.Quote(sessionID)
+	return `unset PATH; exec "$SHELL" -lic ` + shell.Quote(inner)
 }
