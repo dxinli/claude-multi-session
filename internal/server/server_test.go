@@ -67,6 +67,12 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWithClaudePath(t, "")
+}
+
+// newTestEnvWithClaudePath is newTestEnv with a configured claude executable,
+// for tests that drive /api/claude against a fake claude.
+func newTestEnvWithClaudePath(t *testing.T, claudePath string) *testEnv {
 	return newTestEnvAt(t, nil)
 }
 
@@ -97,7 +103,7 @@ func newTestEnvAt(t *testing.T, pane func(*session.Session) string) *testEnv {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := &config.Config{Token: "test-token", StateDir: stateDir, Port: 0}
+	cfg := &config.Config{Token: "test-token", StateDir: stateDir, Port: 0, ClaudePath: claudePath}
 	mgr, err := session.NewManager(session.Options{
 		Runner:      runner,
 		StateDir:    stateDir,
@@ -727,5 +733,116 @@ func TestClosedSessionAttachGetsExitFrame(t *testing.T) {
 		if msg.Type == "exit" {
 			return
 		}
+	}
+}
+
+// writeFakeClaude writes an executable stand-in for the claude CLI. Tests pass
+// its path as ClaudePath so no real claude runs.
+func writeFakeClaude(t *testing.T, dir, script string) string {
+	t.Helper()
+	path := filepath.Join(dir, "claude")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestClaudeVersionEndpoint(t *testing.T) {
+	fake := writeFakeClaude(t, t.TempDir(), `case "$1" in
+--version) echo '9.9.9 (Claude Code)' ;;
+*) echo "unexpected args: $*" >&2; exit 2 ;;
+esac`)
+	env := newTestEnvWithClaudePath(t, fake)
+
+	// The endpoint is behind the token cookie like every other /api route.
+	resp, _ := http.Get(env.srvURL + "/api/claude")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /api/claude = %d, want 401", resp.StatusCode)
+	}
+
+	resp, data := env.req(t, http.MethodGet, "/api/claude", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/claude = %d (%s), want 200", resp.StatusCode, data)
+	}
+	var info claudeInfoResponse
+	if err := json.Unmarshal(data, &info); err != nil {
+		t.Fatalf("decode %q: %v", data, err)
+	}
+	if info.Version != "9.9.9" {
+		t.Fatalf("version = %q, want 9.9.9", info.Version)
+	}
+	if info.Path != fake {
+		t.Fatalf("path = %q, want %q", info.Path, fake)
+	}
+	if info.Error != "" {
+		t.Fatalf("unexpected error field: %q", info.Error)
+	}
+}
+
+func TestClaudeVersionEndpointReportsFailureInBody(t *testing.T) {
+	fake := writeFakeClaude(t, t.TempDir(), `echo 'claude: broken install'; exit 2`)
+	env := newTestEnvWithClaudePath(t, fake)
+
+	resp, data := env.req(t, http.MethodGet, "/api/claude", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/claude = %d (%s), want 200 with an error field", resp.StatusCode, data)
+	}
+	var info claudeInfoResponse
+	if err := json.Unmarshal(data, &info); err != nil {
+		t.Fatalf("decode %q: %v", data, err)
+	}
+	if info.Version != "" || info.Error == "" {
+		t.Fatalf("info = %+v, want an empty version and a reported error", info)
+	}
+	if !strings.Contains(info.Error, "broken install") {
+		t.Fatalf("error = %q, want the CLI output", info.Error)
+	}
+}
+
+func TestClaudeUpdateEndpoint(t *testing.T) {
+	fake := writeFakeClaude(t, t.TempDir(), `case "$1" in
+--version) echo '9.9.9 (Claude Code)' ;;
+update) printf 'Checking for updates...\nSuccessfully updated to 9.9.9\n' ;;
+*) echo "unexpected args: $*" >&2; exit 2 ;;
+esac`)
+	env := newTestEnvWithClaudePath(t, fake)
+
+	resp, data := env.req(t, http.MethodPost, "/api/claude/update", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/claude/update = %d (%s), want 200", resp.StatusCode, data)
+	}
+	var upd claudeUpdateResponse
+	if err := json.Unmarshal(data, &upd); err != nil {
+		t.Fatalf("decode %q: %v", data, err)
+	}
+	if !strings.Contains(upd.Output, "Successfully updated to 9.9.9") {
+		t.Fatalf("output = %q, want the CLI's update output", upd.Output)
+	}
+	if upd.Version != "9.9.9" {
+		t.Fatalf("version = %q, want the version after update", upd.Version)
+	}
+	if upd.Error != "" {
+		t.Fatalf("unexpected error field: %q", upd.Error)
+	}
+}
+
+func TestClaudeUpdateEndpointFailureReturnsOutputAndError(t *testing.T) {
+	fake := writeFakeClaude(t, t.TempDir(), `echo 'update failed: network unreachable'; exit 4`)
+	env := newTestEnvWithClaudePath(t, fake)
+
+	resp, data := env.req(t, http.MethodPost, "/api/claude/update", "")
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("failed update = %d (%s), want 500", resp.StatusCode, data)
+	}
+	var upd claudeUpdateResponse
+	if err := json.Unmarshal(data, &upd); err != nil {
+		t.Fatalf("decode %q: %v", data, err)
+	}
+	if !strings.Contains(upd.Output, "update failed: network unreachable") {
+		t.Fatalf("output = %q, want the CLI's output on failure", upd.Output)
+	}
+	if upd.Error == "" {
+		t.Fatal("error is empty; the page needs it to stop spinning and explain the failure")
 	}
 }

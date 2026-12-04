@@ -181,8 +181,8 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 | POST | `/api/sessions/{id}/restart` | `{"resume":bool}`，省略按 `true` → Session；未退出 409，不存在 404 |
 | DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用 |
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
-| GET | `/api/claude` | `{"version","path"}`（#7 实现） |
-| POST | `/api/claude/update` | 执行 `claude update`，返回输出 |
+| GET | `/api/claude` | `{"version","path","error?"}`；版本不可用时仍为 200，带 `error` |
+| POST | `/api/claude/update` | 执行 `claude update`：成功 `{"output","version"}`，失败 500 带 `output` 与 `error`，并发 409 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
 Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`。
