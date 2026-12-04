@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/dxinli/claude-multi-session/internal/claude"
 	"github.com/dxinli/claude-multi-session/internal/config"
 	"github.com/dxinli/claude-multi-session/internal/session"
 )
@@ -34,6 +36,10 @@ type Server struct {
 
 	ln  net.Listener
 	srv *http.Server
+
+	// updateMu serializes `claude update`: two runs at once would race over
+	// the same install.
+	updateMu sync.Mutex
 }
 
 // New wires the routes.
@@ -46,6 +52,8 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleRenameSession)))
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
 	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
+	s.mux.Handle("GET /api/claude", s.auth(http.HandlerFunc(s.handleClaudeInfo)))
+	s.mux.Handle("POST /api/claude/update", s.auth(http.HandlerFunc(s.handleClaudeUpdate)))
 	s.mux.Handle("GET /api/ws", s.auth(http.HandlerFunc(s.handleWS)))
 	s.mux.Handle("GET /", noCache(http.FileServer(http.FS(web))))
 	return s
@@ -211,6 +219,79 @@ func (s *Server) handleRoots(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, rootsResponse{Roots: roots})
+}
+
+// claudeInfoResponse is the page's view of the installed claude CLI. An error
+// reporting why the version is unavailable is returned alongside HTTP 200:
+// the version is informational, and failing the whole page load over it would
+// be worse than showing "版本未知".
+type claudeInfoResponse struct {
+	Version string `json:"version"`
+	Path    string `json:"path"`
+	Error   string `json:"error,omitempty"`
+}
+
+func (s *Server) handleClaudeInfo(w http.ResponseWriter, r *http.Request) {
+	path, err := s.claudePath()
+	if err != nil {
+		writeJSON(w, http.StatusOK, claudeInfoResponse{Error: err.Error()})
+		return
+	}
+	version, err := claude.Version(r.Context(), path)
+	if err != nil {
+		s.log.Error("查询 claude 版本失败", "path", path, "err", err)
+		writeJSON(w, http.StatusOK, claudeInfoResponse{Path: path, Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, claudeInfoResponse{Version: version, Path: path})
+}
+
+// claudeUpdateResponse carries the CLI's own output on success and on failure,
+// so the page can show what happened instead of spinning. Version is the
+// version installed after a successful update.
+type claudeUpdateResponse struct {
+	Output  string `json:"output"`
+	Version string `json:"version,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+func (s *Server) handleClaudeUpdate(w http.ResponseWriter, r *http.Request) {
+	path, err := s.claudePath()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, claudeUpdateResponse{Error: err.Error()})
+		return
+	}
+	if !s.updateMu.TryLock() {
+		writeJSON(w, http.StatusConflict, claudeUpdateResponse{Error: "已有更新正在进行"})
+		return
+	}
+	defer s.updateMu.Unlock()
+
+	output, err := claude.Update(r.Context(), path)
+	resp := claudeUpdateResponse{Output: output}
+	if err != nil {
+		s.log.Error("claude update 失败", "path", path, "err", err)
+		resp.Error = err.Error()
+		writeJSON(w, http.StatusInternalServerError, resp)
+		return
+	}
+	// Re-read the version so the page shows the one now installed. Running
+	// Sessions keep the old one until they restart.
+	if version, verr := claude.Version(r.Context(), path); verr == nil {
+		resp.Version = version
+	} else {
+		s.log.Error("更新后查询 claude 版本失败", "path", path, "err", verr)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// claudePath returns the configured claude executable, resolving it on demand
+// when the configuration does not have one yet.
+func (s *Server) claudePath() (string, error) {
+	if s.cfg.ClaudePath != "" {
+		return s.cfg.ClaudePath, nil
+	}
+	return claude.ResolvePath("")
 }
 
 // writeManagerError maps Session errors to HTTP statuses: a missing Session is
