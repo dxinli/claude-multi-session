@@ -73,12 +73,12 @@ func newTestEnv(t *testing.T) *testEnv {
 // newTestEnvWithClaudePath is newTestEnv with a configured claude executable,
 // for tests that drive /api/claude against a fake claude.
 func newTestEnvWithClaudePath(t *testing.T, claudePath string) *testEnv {
-	return newTestEnvAt(t, nil)
+	return newTestEnvAt(t, claudePath, nil)
 }
 
 // newTestEnvAt is newTestEnv with a custom pane command; nil keeps the echo stub.
 // A test that wants the pane to exit on its own uses a different command.
-func newTestEnvAt(t *testing.T, pane func(*session.Session) string) *testEnv {
+func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) string) *testEnv {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux 不可用，跳过 HTTP/WS 边界测试")
