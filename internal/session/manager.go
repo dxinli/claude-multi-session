@@ -35,6 +35,9 @@ type Options struct {
 	Cols     int
 	Rows     int
 	RingSize int
+	// ClaudePath is the resolved claude executable. When empty, Create resolves
+	// it on its own.
+	ClaudePath string
 	// PaneCommand builds the tmux pane command for a new Session. When nil the
 	// real claude command is used.
 	PaneCommand func(*Session) string
@@ -106,9 +109,12 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 
 	claudePath := ""
 	if m.opts.PaneCommand == nil {
-		claudePath, err = claude.ResolvePath("")
-		if err != nil {
-			return nil, err
+		claudePath = m.opts.ClaudePath
+		if claudePath == "" {
+			claudePath, err = claude.ResolvePath("")
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 

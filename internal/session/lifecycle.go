@@ -11,6 +11,8 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/dxinli/claude-multi-session/internal/claude"
+	"github.com/dxinli/claude-multi-session/internal/shell"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
 )
 
@@ -50,7 +52,7 @@ func (m *Manager) startSession(ctx context.Context, s *Session) error {
 	if err := m.opts.Runner.SetSessionOptions(ctx, s.TmuxName()); err != nil {
 		return err
 	}
-	if err := m.opts.Runner.PipePane(ctx, s.TmuxName(), "exec cat > "+tmux.QuoteSingle(pipePath)); err != nil {
+	if err := m.opts.Runner.PipePane(ctx, s.TmuxName(), "exec cat > "+shell.Quote(pipePath)); err != nil {
 		return err
 	}
 	if err := m.startAttach(s); err != nil {
@@ -262,6 +264,5 @@ func (m *Manager) paneCommand(s *Session) string {
 	if m.opts.PaneCommand != nil {
 		return m.opts.PaneCommand(s)
 	}
-	inner := "exec " + tmux.QuoteSingle(s.claudePath) + " --session-id " + tmux.QuoteSingle(s.meta.ClaudeSessionID)
-	return `unset PATH; exec "$SHELL" -lic ` + tmux.QuoteSingle(inner)
+	return claude.PaneCommand(s.claudePath, s.meta.ClaudeSessionID, s.meta.Cwd)
 }

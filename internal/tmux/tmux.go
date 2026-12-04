@@ -214,8 +214,3 @@ func (r *Runner) KillSession(ctx context.Context, name string) error {
 func (r *Runner) AttachCommand(name string) []string {
 	return []string{"tmux", "-L", r.socket(), "attach-session", "-t", name}
 }
-
-// QuoteSingle quotes s for a POSIX shell single-quoted string.
-func QuoteSingle(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
