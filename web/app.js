@@ -65,6 +65,16 @@
     return { running: '运行中', attached: '已连接', exited: '已退出' }[state] || state;
   }
 
+  // metaLabel is the list's second line: state, exit code, and last output time.
+  function metaLabel(s) {
+    let text = stateLabel(s.state);
+    if (s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null) {
+      text += ' · 退出码 ' + s.exitCode;
+    }
+    if (relativeTime(s.lastOutputAt)) text += ' · ' + relativeTime(s.lastOutputAt);
+    return text;
+  }
+
   function relativeTime(iso) {
     if (!iso) return '';
     const t = Date.parse(iso);
@@ -165,18 +175,34 @@
     for (const s of sessions) {
       const li = document.createElement('li');
       li.className = 'session-item' + (s.id === currentId ? ' active' : '');
+      const exited = s.state === 'exited';
       li.innerHTML =
         '<div class="name"><span class="dot ' + escapeHtml(s.state) + '"></span>' +
         '<span>' + escapeHtml(s.name) + '</span></div>' +
         '<div class="cwd">' + escapeHtml(s.cwd) + '</div>' +
-        '<div class="meta">' + stateLabel(s.state) +
-        (relativeTime(s.lastOutputAt) ? ' · ' + relativeTime(s.lastOutputAt) : '') +
-        '</div>' +
+        '<div class="meta">' + escapeHtml(metaLabel(s)) + '</div>' +
+        // An exited Session offers restart; a running one only rename and close.
+        (exited
+          ? '<div class="restart-row">' +
+            '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>' +
+            '<button type="button" class="mini fresh" title="重启，从空对话开始">新对话</button>' +
+            '</div>'
+          : '') +
         '<div class="actions">' +
         '<button type="button" class="mini rename" title="重命名">✎</button>' +
         '<button type="button" class="mini danger close" title="关闭">✕</button>' +
         '</div>';
       li.addEventListener('click', () => selectSession(s));
+      if (exited) {
+        li.querySelector('.resume').addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          restartSession(s, true);
+        });
+        li.querySelector('.fresh').addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          restartSession(s);
+        });
+      }
       li.querySelector('.rename').addEventListener('click', (ev) => {
         ev.stopPropagation();
         renameSession(s);
@@ -203,6 +229,25 @@
       });
       if (s.id === currentId) updateHeader(updated);
       await refreshSessions();
+    } catch (err) {
+      sessionError.textContent = err.message;
+    }
+  }
+
+  // restartSession restarts an exited Session. resume picks the conversation
+  // mode; a new conversation drops the old one, so it asks first.
+  async function restartSession(s, resume) {
+    sessionError.textContent = '';
+    if (!resume && !window.confirm('从空对话重启 “' + s.name + '”？原来的对话不会再接上。')) return;
+    try {
+      await api('/api/sessions/' + encodeURIComponent(s.id) + '/restart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resume: !!resume })
+      });
+      await refreshSessions();
+      const current = sessions.find((x) => x.id === s.id);
+      if (current) selectSession(current);
     } catch (err) {
       sessionError.textContent = err.message;
     }
@@ -257,7 +302,7 @@
   function updateHeader(s) {
     titleEl.textContent = s.name + ' — ' + s.cwd;
     badgeEl.classList.remove('hidden');
-    badgeEl.textContent = stateLabel(s.state);
+    badgeEl.textContent = metaLabel(s);
   }
 
   function selectSession(s) {

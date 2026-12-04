@@ -31,8 +31,10 @@ func main() {
 
 func run() error {
 	var (
-		portFlag = flag.Int("port", 0, "监听端口（覆盖配置文件）")
-		addrFlag = flag.String("addr", "0.0.0.0", "监听地址")
+		portFlag     = flag.Int("port", 0, "监听端口（覆盖配置文件）")
+		addrFlag     = flag.String("addr", "0.0.0.0", "监听地址")
+		socketFlag   = flag.String("socket", "", "tmux socket 名（覆盖默认 cms，便于手工验收隔离）")
+		stateDirFlag = flag.String("state-dir", "", "状态目录（覆盖配置文件，便于手工验收隔离）")
 	)
 	flag.Parse()
 
@@ -54,6 +56,13 @@ func run() error {
 	if *portFlag != 0 {
 		cfg.Port = *portFlag
 	}
+	if *stateDirFlag != "" {
+		cfg.StateDir = *stateDirFlag
+	}
+	socket := tmux.Socket
+	if *socketFlag != "" {
+		socket = *socketFlag
+	}
 
 	tmuxConf := filepath.Join(cfgDir, "tmux.conf")
 	if err := writeFileIfMissing(tmuxConf, tmux.DefaultConfigFile); err != nil {
@@ -72,7 +81,7 @@ func run() error {
 
 	mgr, err := session.NewManager(session.Options{
 		Runner: &tmux.Runner{
-			SocketName: tmux.Socket,
+			SocketName: socket,
 			ConfigPath: tmuxConf,
 		},
 		StateDir:   cfg.StateDir,

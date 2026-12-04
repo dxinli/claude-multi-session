@@ -45,15 +45,21 @@ func isExecutable(path string) bool {
 	return st.Mode()&0o111 != 0
 }
 
-// PaneCommand returns the tmux pane command that starts the claude TUI with the
-// given Claude Session ID in the working directory cwd. tmux runs the string
-// with /bin/sh -c, so every argument is quoted for that shell with shell.Quote.
+// PaneCommand returns the tmux pane command that starts the claude TUI in the
+// working directory cwd. A new conversation is started with --session-id and the
+// given Claude Session ID; resume continues that conversation with --resume.
+// tmux runs the string with /bin/sh -c, so every argument is quoted for that
+// shell with shell.Quote.
 //
 // PATH is unset first so a service started by systemd finds the login shell's
 // PATH instead of the unit's minimal one. The login shell also loads the user's
 // startup files, which is where Interactive Commands such as /ship come from.
-func PaneCommand(path, sessionID, cwd string) string {
+func PaneCommand(path, sessionID, cwd string, resume bool) string {
+	flag := "--session-id "
+	if resume {
+		flag = "--resume "
+	}
 	inner := `cd ` + shell.Quote(cwd) + " && exec " + shell.Quote(path) +
-		" --session-id " + shell.Quote(sessionID)
+		" " + flag + shell.Quote(sessionID)
 	return `unset PATH; exec "$SHELL" -lic ` + shell.Quote(inner)
 }

@@ -9,6 +9,14 @@ claude-multi-session --port 4282
 
 打开 `http://<主机>:4281`，输入配置文件中的 token，即可使用页面。
 
+手工验收时让实例与日常服务完全隔离，互不看见、互不收养 **Session**：
+
+```sh
+claude-multi-session --port 4291 --socket cms_accept --state-dir /tmp/cms-accept
+```
+
+`--socket` 与 `--state-dir` 只用于调试，日常运行用默认值。验收结束后 `tmux -L cms_accept kill-server`，删除 `/tmp/cms-accept`。
+
 ## 开机自启（systemd）
 
 `~/.config/systemd/user/claude-multi-session.service`：
@@ -59,12 +67,15 @@ claude update
 3. 输入 `/shi`，补全列表应出现 `/ship` 与 `/steward (ship:steward)`。
 4. 按 Escape 关闭补全列表，**不要按回车**：执行 `/ship`、`/steward` 会产生提交、推送和长时间监视等副作用。
 5. 调整浏览器窗口大小，pane 尺寸跟随；刷新页面后 **Replay** 仍显示 TUI。
+6. 在 TUI 里输入 `/exit` 退出 `claude`。列表应显示“已退出 · 退出码 N”，终端保留最后画面。
+7. 点“重启”：TUI 回来，claude 通过 `--resume` 接着原对话。再退出，点“新对话”并确认：从空对话开始。
 
 ## 管理会话
 
 - **新建**：点“＋ 新建会话”，工作目录可从配置 roots 的候选中选，也可直接输入任意绝对路径；会话名留空时取目录名，重名会加 `-2`、`-3` 后缀。
 - **重命名**：列表项上的 ✎，名字必须在未退出的会话中唯一，重名会报错。
 - **关闭**：列表项上的 ✕，确认后终止该会话的 tmux 会话并删除元数据，名字立即可复用。关闭不影响其他会话。
+- **重启**：已退出的会话下方有“重启”与“新对话”。“重启”用 `--resume` 接着原对话；“新对话”换新的 Claude Session ID，从空对话开始。运行中的会话不能重启。
 - 列表每 5 秒刷新一次；服务重启后列表来自 `sessions.json`。
 
 ## 日志与状态

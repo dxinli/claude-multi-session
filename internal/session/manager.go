@@ -26,6 +26,11 @@ const (
 // ErrNotFound means no Session has that ID.
 var ErrNotFound = errors.New("会话不存在")
 
+// ErrNotExited means Restart was asked to restart a Session that is still
+// running. Only an exited Session can be restarted: its tmux session and Attach
+// PTY are already gone.
+var ErrNotExited = errors.New("会话尚未退出，只有已退出的会话可以重启")
+
 // Options configure a Manager. Tests supply a PaneCommand that runs a stub
 // program instead of claude.
 type Options struct {
@@ -207,6 +212,72 @@ func (m *Manager) Rename(id, name string) error {
 	}
 	s.setName(name)
 	m.persistLocked()
+	return nil
+}
+
+// Restart starts an exited Session again with the same Session ID, Session Name,
+// Working Directory and Terminal Size. A resume restart keeps the Claude Session
+// ID, so claude continues the same conversation; a new-conversation restart
+// assigns a fresh one and starts empty.
+//
+// Only an exited Session can be restarted: a running one still owns its tmux
+// session and Attach PTY.
+func (m *Manager) Restart(ctx context.Context, id string, resume bool) error {
+	m.mu.Lock()
+	s, ok := m.sessions[id]
+	if !ok {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	if m.closing[id] {
+		m.mu.Unlock()
+		return ErrNotFound
+	}
+	if !s.hasExited() {
+		m.mu.Unlock()
+		return ErrNotExited
+	}
+	m.mu.Unlock()
+
+	// The tmux start runs without m.mu, like Close, so a slow claude startup
+	// does not block the list. The restarting guard makes a second Restart of the
+	// same Session fail instead of starting a duplicate tmux session.
+	if !s.beginRestart() {
+		return ErrNotExited
+	}
+	defer s.endRestart()
+
+	claudePath := ""
+	if m.opts.PaneCommand == nil {
+		var err error
+		claudePath = m.opts.ClaudePath
+		if claudePath == "" {
+			if claudePath, err = claude.ResolvePath(""); err != nil {
+				return err
+			}
+		}
+	}
+	// A dead pane left by remain-on-exit, or a kill that raced the exit, can keep
+	// the old tmux session around; clear it before reusing the name.
+	killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	_ = m.opts.Runner.KillSession(killCtx, s.TmuxName())
+	cancel()
+	s.waitAttach()
+
+	s.prepareRestart(claudePath, resume, m.opts.RingSize)
+	if err := m.startSession(ctx, s); err != nil {
+		// The old process is gone, so a failed start leaves the Session exited
+		// again with no exit code; the user can retry.
+		s.cleanupFailed()
+		s.markExited(-1)
+		m.mu.Lock()
+		m.persistLocked()
+		m.mu.Unlock()
+		return err
+	}
+	m.mu.Lock()
+	m.persistLocked()
+	m.mu.Unlock()
 	return nil
 }
 
