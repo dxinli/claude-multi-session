@@ -65,7 +65,7 @@ create ──> running ──(首次 Attach)──> attached ──(最后一个
 
 - `Session State` 在读取时推导：进程已死 → `exited`；否则订阅者 > 0 → `attached`；否则 `running`。
 - 退出时用 `capture-pane -p -e` 把最后画面写入环形缓冲区（若缓冲区内容不多），记录退出码，保留元数据。
-- 重启会杀掉仍存在的旧 tmux 会话，以相同的 **Working Directory** 和 **Session Name** 新建；默认 `--resume <Claude Session ID>`，“新对话”则使用新的 **Claude Session ID**。
+- 只有 `exited` 的 **Session** 可以重启；运行中返回 409。重启保留 Session ID、**Session Name**、**Working Directory** 与 **Terminal Size**，清空 **Replay** 与退出码，并先杀掉可能残留的旧 tmux 会话。默认 `--resume <Claude Session ID>` 接着原对话，“新对话”则换新的 **Claude Session ID**，从空对话开始。
 - 定期清扫会删除超过 7 天的 `exited` **Session**；检测到退出时已杀掉 tmux 会话（dead pane），所以只剩元数据。
 
 ## 5. tmux 契约
@@ -178,7 +178,7 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 | GET | `/api/sessions` | Session info 列表 |
 | POST | `/api/sessions` | `{"name?","cwd"}` → Session |
 | PATCH | `/api/sessions/{id}` | `{"name"}` → Session；名字为空或已被未退出的 Session 占用时 400，不存在 404 |
-| POST | `/api/sessions/{id}/restart` | `{"resume":true}`（#5 实现） |
+| POST | `/api/sessions/{id}/restart` | `{"resume":bool}`，省略按 `true` → Session；未退出 409，不存在 404 |
 | DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用 |
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
 | GET | `/api/claude` | `{"version","path"}`（#7 实现） |
@@ -211,7 +211,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 一个页面，普通 JS，无构建：
 
-- 左侧：**Session** 列表，显示名字、**Working Directory**、**Session State**、最后输出时间；操作：新建、重命名、关闭（重启在 #5）。新建表单的 **Working Directory** 可从 `GET /api/roots` 的候选与已用 cwd 中选择，也可直接输入绝对路径。
+- 左侧：**Session** 列表，显示名字、**Working Directory**、**Session State**、退出码（`exited` 时）与最后输出时间；操作：新建、重命名、关闭；`exited` 的会话另有“重启”（接着原对话）与“新对话”（丢弃原对话，先确认）。新建表单的 **Working Directory** 可从 `GET /api/roots` 的候选与已用 cwd 中选择，也可直接输入绝对路径。
 - 关闭当前会话时，页面断开 **Attach**、清空终端并回到空状态。
 - 右侧：填满窗口的 xterm.js 终端。
 - 顶栏：连接状态、claude 版本、更新、设置（字号、主题）。
