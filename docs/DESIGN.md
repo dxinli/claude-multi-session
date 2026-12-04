@@ -78,9 +78,10 @@ Server 选项（配置文件）：
 set -s terminal-overrides ",xterm-256color:smcup@:rmcup@"
 set -g history-limit 10000
 set -g default-terminal "xterm-256color"
+set -g focus-events on
 ```
 
-`smcup@:rmcup@` 覆盖阻止 tmux 把外层终端切到备用屏，因此 xterm.js 保留本地滚屏。
+`smcup@:rmcup@` 覆盖阻止 tmux 把外层终端切到备用屏，因此 xterm.js 保留本地滚屏。`focus-events` 把终端焦点报告转给 pane 里的 `claude`，否则它的 TUI 会打印一行提示要求打开该选项。
 
 会话级选项，在 `new-session` 之后立即设置：
 
@@ -90,6 +91,8 @@ prefix2 None
 status off
 mouse off
 remain-on-exit on
+focus-events on
+window-size latest
 ```
 
 适配层使用的命令：
@@ -101,19 +104,20 @@ remain-on-exit on
 | 附着 | `tmux -L cms attach-session -t cms_<id>`（在 `pty.StartWithSize` 下） |
 | 管道 | `tmux -L cms pipe-pane -t cms_<id> -o 'exec cat > <fifo>'` |
 | 取消管道 | `tmux -L cms pipe-pane -t cms_<id>` |
-| 调整尺寸 | `tmux -L cms resize-window -t cms_<id> -x <cols> -y <rows>` |
 | 是否死亡 | `tmux -L cms display-message -t cms_<id> -p '#{pane_dead}:#{pane_dead_status}'` |
 | 截图 | `tmux -L cms capture-pane -t cms_<id> -p -e` |
 | 杀死 | `tmux -L cms kill-session -t cms_<id>` |
 | 当前目录 | `tmux -L cms display-message -t cms_<id> -p '#{pane_current_path}'` |
 
+**Terminal Size** 只有一个来源：**Attach PTY**。窗口为 `window-size latest`，跟随唯一的 attach 客户端；调整尺寸时用 `pty.Setsize` 改该 PTY，不调用 `resize-window`。
+
 pane 命令构造为：
 
 ```
-unset PATH; exec "$SHELL" -lic 'exec <claude> --session-id <ClaudeSessionID>'
+unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSessionID>'
 ```
 
-登录 shell 会恢复用户的 PATH 和启动文件，因此 systemd unit 不需要用户的 shell 环境。Shell 引号必须转义单引号。
+每个参数都用 `internal/shell.Quote` 引用：结果嵌在 tmux 交给 `sh -c` 的命令字符串里，单引号写作 `'"'"'`。旧的 `'\''` 写法在这种语境中是字面量，而不是转义。
 
 ## 6. Attach PTY 与 Live Output
 
@@ -123,12 +127,12 @@ unset PATH; exec "$SHELL" -lic 'exec <claude> --session-id <ClaudeSessionID>'
 2. 在状态目录下创建 FIFO，权限 0600。
 3. 以 `O_RDWR | O_NONBLOCK` 打开 FIFO，然后清除 `O_NONBLOCK`，使读取端不会在启动时看到 EOF。
 4. 启动 `pipe-pane` 把输出写入 FIFO。
-5. 以最后一次已知的 **Terminal Size**，在 PTY 上启动 `tmux attach-session`。
+5. 以最后一次已知的 **Terminal Size**，在 PTY 上启动 `tmux attach-session`；窗口随后跟随该客户端。
 6. `readLoop`：读取 FIFO，追加到环形缓冲区，广播给订阅者。
 7. `drainLoop`：读取 **Attach PTY** 并丢弃，使 tmux 不会因未读的 attach 客户端而阻塞。
 8. 每 500 ms 轮询：`has-session`、`pane_dead`，以及 FIFO 读取端是否存活。FIFO 丢失或 attach 进程死亡时重连一次；连续失败则把 **Session** 标为 `exited`。
 
-输入：**Attach** 消息写入 **Attach PTY**。调整尺寸：`tmux resize-window`。两者都按 **Session** 串行化。
+输入：**Attach** 消息写入 **Attach PTY**。调整尺寸：`pty.Setsize` 改 **Attach PTY**，窗口跟随。两者都按 **Session** 串行化。
 
 服务启动时，对每个已持久化的 **Session**：
 
@@ -258,10 +262,10 @@ xterm.js 放在 `web/vendor/xterm/` 下并内嵌。具体分发形态（UMD 脚�
 
 按 spec #1 的决定，只保留**一个 seam**：服务的 HTTP/WebSocket 边界。
 
-- 测试启动真实服务，使用测试 socket 上的真实 tmux，并用桩程序代替 `claude`；通过页面使用的同一 API 驱动新建、列表、Attach、Replay、输入、调整尺寸、退出与重启。
-- 纯单元测试：Session 命名与后缀规则、**Replay** 在转义序列边界处的裁剪、`claude --version` 解析、pane 命令的 shell 引号。
+- 测试启动真实服务，使用测试 socket 上的真实 tmux，并用桩程序代替 `claude`；通过页面使用的同一 API 驱动新建、列表、Attach、Replay、输入、调整尺寸、退出与重启。桩程序只经 `PaneCommand` 注入，生产路径始终是真实 `claude`。
+- 纯单元测试：Session 命名与后缀规则、**Replay** 在转义序列边界处的裁剪、pane 命令的 shell 引号与参数形状（用 `sh -c` 实跑，假 claude 打印 argv；不启动真实 claude）。
 - 测试断言边界上可观察的行为，不测内部 goroutine 结构、字段名或私有辅助函数；行为坏掉时测试必须失败。
-- 任何测试都不启动真实 `claude` 或模型；`/ship`、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖。
+- 任何测试都不启动真实 `claude` 或模型；真实 TUI、`/ship` 补全、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖（步骤见 `docs/OPERATIONS.md`）。
 - 交付前 `go test ./...` 必须通过。
 
 ## 16. 实现切片（tickets）

@@ -7,8 +7,9 @@ import "strings"
 //
 // The result is embedded in a command string that tmux passes to `sh -c`, so a
 // literal single quote closes the word and is re-opened around a double-quoted
-// quote: a'b becomes 'a'"'"'b'. The `'\”` form only works in code a shell has
-// already parsed, not inside a string that is itself single-quoted.
+// quote: a'b becomes 'a'"'"'b'. A backslash-escaped closing quote only works in
+// code a shell has already parsed, not inside a string that is itself
+// single-quoted.
 func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
