@@ -63,6 +63,8 @@ type testEnv struct {
 	mgr    *session.Manager
 	runner *tmux.Runner
 	cfg    *config.Config
+	// stop shuts down the HTTP test server, to simulate a service restart.
+	stop func()
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -126,7 +128,7 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	return &testEnv{srvURL: ts.URL, cookie: login(t, ts.URL, cfg.Token), mgr: mgr, runner: runner, cfg: cfg}
+	return &testEnv{srvURL: ts.URL, cookie: login(t, ts.URL, cfg.Token), mgr: mgr, runner: runner, cfg: cfg, stop: ts.Close}
 }
 
 func login(t *testing.T, baseURL, token string) string {
@@ -845,4 +847,135 @@ func TestClaudeUpdateEndpointFailureReturnsOutputAndError(t *testing.T) {
 	if upd.Error == "" {
 		t.Fatal("error is empty; the page needs it to stop spinning and explain the failure")
 	}
+}
+
+// recycleService closes the test HTTP server and its Manager the way a service
+// stop does, leaving the tmux sessions running, then opens a new Manager over
+// the same StateDir and tmux socket, reconciles it, and serves it on a new
+// address. The returned env is the restarted service.
+func (e *testEnv) recycleService(t *testing.T) *testEnv {
+	t.Helper()
+	e.mgr.Shutdown()
+	if e.stop != nil {
+		e.stop()
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mgr, err := session.NewManager(session.Options{
+		Runner:      e.runner,
+		StateDir:    e.cfg.StateDir,
+		Logger:      logger,
+		PaneCommand: func(*session.Session) string { return "true" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Reconcile(context.Background()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	webFS, err := fs.Sub(web.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(New(e.cfg, mgr, webFS, logger).Handler())
+	t.Cleanup(ts.Close)
+	return &testEnv{srvURL: ts.URL, cookie: e.cookie, mgr: mgr, runner: e.runner, cfg: e.cfg, stop: ts.Close}
+}
+
+// TestServiceRestartReconnectsAndReplays checks the service restart path at the
+// HTTP/WebSocket boundary: a Session that was running when the service stopped
+// is listed again as running, its Attach gets the pane screen as Replay, and it
+// keeps accepting input.
+func TestServiceRestartReconnectsAndReplays(t *testing.T) {
+	env := newTestEnv(t)
+	created, err := env.mgr.Create(context.Background(), "survivor", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := env.dial(t, created.Meta().ID)
+	input := base64.StdEncoding.EncodeToString([]byte("before restart\r"))
+	if err := conn.Write(context.Background(), websocket.MessageText,
+		[]byte(`{"type":"input","data":"`+input+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, conn, "STUB ECHO before restart")
+
+	restarted := env.recycleService(t)
+	_, data := restarted.req(t, http.MethodGet, "/api/sessions", "")
+	list := decodeList(t, data)
+	if len(list) != 1 {
+		t.Fatalf("list after restart = %+v, want one Session", list)
+	}
+	got := list[0]
+	if got.ID != created.Meta().ID || got.State != session.StateRunning {
+		t.Fatalf("Session after restart = %+v, want the same ID in running", got)
+	}
+	if got.ExitCode != nil {
+		t.Fatalf("reconnected Session reports exit code %v", *got.ExitCode)
+	}
+
+	conn2 := restarted.dial(t, got.ID)
+	replay := ""
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(replay, "STUB ECHO before restart") {
+		msg := readFrame(t, conn2)
+		if msg.Type != "scrollback" && msg.Type != "output" {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(msg.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay += string(raw)
+	}
+	if !strings.Contains(replay, "STUB ECHO before restart") {
+		t.Fatalf("Replay after restart = %q, want the pane screen", replay)
+	}
+
+	input2 := base64.StdEncoding.EncodeToString([]byte("after restart\r"))
+	if err := conn2.Write(context.Background(), websocket.MessageText,
+		[]byte(`{"type":"input","data":"`+input2+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, conn2, "STUB ECHO after restart")
+}
+
+// TestServiceRestartAdoptsOrphan checks that a cms_* tmux session without
+// metadata shows up in the list after a restart, named after its directory, and
+// can be attached.
+func TestServiceRestartAdoptsOrphan(t *testing.T) {
+	env := newTestEnv(t)
+	adoptedCwd := t.TempDir()
+	orphan := "cms_" + "11111111-2222-4333-8444-555555555555"
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.runner.NewSession(context.Background(), orphan, adoptedCwd,
+		"exec env CMS_STUB_MAIN=1 "+shell.Quote(exe), 100, 30); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := env.recycleService(t)
+	_, data := restarted.req(t, http.MethodGet, "/api/sessions", "")
+	list := decodeList(t, data)
+	if len(list) != 1 {
+		t.Fatalf("list after restart = %+v, want the adopted orphan only", list)
+	}
+	info := list[0]
+	if info.Cwd != adoptedCwd {
+		t.Fatalf("adopted cwd = %q, want %q", info.Cwd, adoptedCwd)
+	}
+	if want := filepath.Base(adoptedCwd); info.Name != want {
+		t.Fatalf("adopted name = %q, want %q", info.Name, want)
+	}
+	if info.State != session.StateRunning {
+		t.Fatalf("adopted state = %q, want running", info.State)
+	}
+	if !info.Adopted {
+		t.Fatal("adopted Session is not flagged; the page would offer resume")
+	}
+
+	conn := restarted.dial(t, info.ID)
+	readUntil(t, conn, "STUB READY")
 }

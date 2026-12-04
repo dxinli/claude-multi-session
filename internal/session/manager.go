@@ -23,6 +23,11 @@ const (
 	defaultRingSize = 1024 * 1024
 )
 
+// maintenanceInterval is how often a running service prunes expired exited
+// Sessions; Reconcile also prunes once at startup. It is a variable so a test can
+// shorten it.
+var maintenanceInterval = time.Hour
+
 // ErrNotFound means no Session has that ID.
 var ErrNotFound = errors.New("会话不存在")
 
@@ -30,6 +35,10 @@ var ErrNotFound = errors.New("会话不存在")
 // running. Only an exited Session can be restarted: its tmux session and Attach
 // PTY are already gone.
 var ErrNotExited = errors.New("会话尚未退出，只有已退出的会话可以重启")
+
+// ErrNoConversation means Restart was asked to resume an Adopted Session, whose
+// Claude Session ID is unknown because its process was not started with metadata.
+var ErrNoConversation = errors.New("该会话是收养的，没有可恢复的对话；请选择新对话")
 
 // Options configure a Manager. Tests supply a PaneCommand that runs a stub
 // program instead of claude.
@@ -58,12 +67,17 @@ type Manager struct {
 	// until the tmux kill finishes and metadata is removed. The guarded check
 	// and mark under m.mu makes concurrent Closes of one Session fail fast.
 	closing map[string]bool
+	// maintainStop is closed by Shutdown to stop the periodic prune.
+	maintainOnce sync.Once
+	maintainStop chan struct{}
 }
 
-// NewManager creates the state directory and restores persisted metadata.
+// NewManager creates the state directory and restores the persisted Session
+// metadata.
 //
-// Restored Sessions are marked exited: reconnecting live tmux sessions after a
-// service restart is handled separately (ticket #5).
+// Restored Sessions start as exited. Reconnect calls Reconcile, which brings each
+// Session in line with its tmux session (reconnect, mark exited, adopt orphans)
+// and prunes old exits; until then the list may not reflect the tmux server.
 func NewManager(opts Options) (*Manager, error) {
 	if opts.Runner == nil {
 		opts.Runner = &tmux.Runner{}
@@ -237,6 +251,10 @@ func (m *Manager) Restart(ctx context.Context, id string, resume bool) error {
 		m.mu.Unlock()
 		return ErrNotExited
 	}
+	if resume && s.Meta().ClaudeSessionID == "" {
+		m.mu.Unlock()
+		return ErrNoConversation
+	}
 	m.mu.Unlock()
 
 	// The tmux start runs without m.mu, like Close, so a slow claude startup
@@ -329,9 +347,37 @@ func (m *Manager) Get(id string) (*Session, bool) {
 	return s, ok
 }
 
+// StartMaintenance starts the periodic pruning of expired exited Sessions, so a
+// long-running service does not keep them until its next restart. Shutdown stops
+// it. Reconcile prunes once at startup regardless.
+func (m *Manager) StartMaintenance() {
+	m.maintainOnce.Do(func() {
+		m.maintainStop = make(chan struct{})
+		go m.maintain()
+	})
+}
+
+func (m *Manager) maintain() {
+	ticker := time.NewTicker(maintenanceInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.maintainStop:
+			return
+		case now := <-ticker.C:
+			m.prune(now)
+		}
+	}
+}
+
 // Shutdown detaches every Session from its Attach PTY and FIFO but leaves the
 // tmux sessions running.
 func (m *Manager) Shutdown() {
+	m.maintainOnce.Do(func() {
+		if m.maintainStop != nil {
+			close(m.maintainStop)
+		}
+	})
 	m.mu.Lock()
 	sessions := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {

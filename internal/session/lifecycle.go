@@ -25,6 +25,55 @@ const paneChunk = 64 * 1024
 // startSession creates the tmux session, the capture FIFO, the pipe and the
 // Attach PTY, then starts the reader, drain and monitor goroutines.
 func (m *Manager) startSession(ctx context.Context, s *Session) error {
+	if err := m.openCapturePipe(s); err != nil {
+		return err
+	}
+	if err := m.opts.Runner.NewSession(ctx, s.TmuxName(), s.meta.Cwd, m.paneCommand(s), s.meta.Cols, s.meta.Rows); err != nil {
+		return err
+	}
+	if err := m.opts.Runner.SetSessionOptions(ctx, s.TmuxName()); err != nil {
+		return err
+	}
+	if err := m.opts.Runner.PipePane(ctx, s.TmuxName(), "exec cat > "+shell.Quote(s.pipe)); err != nil {
+		return err
+	}
+	if err := m.startAttach(s); err != nil {
+		return err
+	}
+
+	go s.readLoop()
+	go s.drainLoop()
+	go s.monitor()
+	return nil
+}
+
+// attachExisting connects a tmux session that already exists and survived a
+// service restart, or that was adopted: it applies the Session options, starts a
+// fresh capture FIFO with pipe-pane, starts the Attach PTY, and runs the reader,
+// drain and monitor goroutines. It never creates or starts a pane process.
+func (m *Manager) attachExisting(ctx context.Context, s *Session) error {
+	if err := m.opts.Runner.SetSessionOptions(ctx, s.TmuxName()); err != nil {
+		return err
+	}
+	if err := m.openCapturePipe(s); err != nil {
+		return err
+	}
+	if err := m.opts.Runner.PipePane(ctx, s.TmuxName(), "exec cat > "+shell.Quote(s.pipe)); err != nil {
+		return err
+	}
+	if err := m.startAttach(s); err != nil {
+		return err
+	}
+	go s.readLoop()
+	go s.drainLoop()
+	go s.monitor()
+	return nil
+}
+
+// openCapturePipe creates the capture FIFO and opens it for reading. The write
+// side of the FIFO is held open by this process too, so readers never see EOF
+// when the tmux pipe restarts.
+func (m *Manager) openCapturePipe(s *Session) error {
 	pipePath := filepath.Join(m.opts.StateDir, "pipes", s.meta.ID+".fifo")
 	if err := os.MkdirAll(filepath.Dir(pipePath), 0o700); err != nil {
 		return err
@@ -45,23 +94,6 @@ func (m *Manager) startSession(ctx context.Context, s *Session) error {
 	}
 	s.pipe = pipePath
 	s.pipeFile = os.NewFile(uintptr(fd), pipePath)
-
-	if err := m.opts.Runner.NewSession(ctx, s.TmuxName(), s.meta.Cwd, m.paneCommand(s), s.meta.Cols, s.meta.Rows); err != nil {
-		return err
-	}
-	if err := m.opts.Runner.SetSessionOptions(ctx, s.TmuxName()); err != nil {
-		return err
-	}
-	if err := m.opts.Runner.PipePane(ctx, s.TmuxName(), "exec cat > "+shell.Quote(pipePath)); err != nil {
-		return err
-	}
-	if err := m.startAttach(s); err != nil {
-		return err
-	}
-
-	go s.readLoop()
-	go s.drainLoop()
-	go s.monitor()
 	return nil
 }
 
@@ -288,18 +320,7 @@ func (s *Session) markClosed() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.monitorStopped = true
-	if s.exitCh == nil {
-		s.exitCh = make(chan struct{})
-		close(s.exitCh)
-		return
-	}
-	// markExited may already have closed Done when the pane died just before
-	// Close; closing it twice would panic.
-	select {
-	case <-s.exitCh:
-	default:
-		close(s.exitCh)
-	}
+	s.closeDoneLocked()
 }
 
 // cleanupFailed removes resources after a failed start. The tmux session may or

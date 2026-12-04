@@ -91,6 +91,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("初始化会话管理失败: %w", err)
 	}
+	if err := mgr.Reconcile(context.Background()); err != nil {
+		// Serving with possibly stale Session states is better than not starting;
+		// the error names the tmux failure.
+		logger.Error("启动对账失败，会话列表可能不反映 tmux", "err", err)
+	}
+	mgr.StartMaintenance()
 
 	webFS, err := fs.Sub(web.FS, ".")
 	if err != nil {
