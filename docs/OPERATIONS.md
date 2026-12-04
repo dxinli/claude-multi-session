@@ -9,6 +9,14 @@ claude-multi-session --port 4282
 
 打开 `http://<主机>:4281`，输入配置文件中的 token，即可使用页面。
 
+手工验收时让实例与日常服务完全隔离，互不看见、互不收养 **Session**：
+
+```sh
+claude-multi-session --port 4291 --socket cms_accept --state-dir /tmp/cms-accept
+```
+
+`--socket` 与 `--state-dir` 只用于调试，日常运行用默认值。验收结束后 `tmux -L cms_accept kill-server`，删除 `/tmp/cms-accept`。
+
 ## 开机自启（systemd）
 
 `~/.config/systemd/user/claude-multi-session.service`：
