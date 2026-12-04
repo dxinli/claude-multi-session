@@ -200,9 +200,33 @@ func (s *Session) exit(code int) {
 	killCtx, killCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_ = s.mgr.opts.Runner.KillSession(killCtx, s.TmuxName())
 	killCancel()
+	// The Attach PTY process may outlive the kill for a moment; a restart on the
+	// same socket must not start a new tmux server while it is still exiting.
+	s.waitAttach()
 
 	s.mgr.persist()
 	s.mgr.opts.Logger.Info("会话退出", "id", s.meta.ID, "exitCode", code)
+}
+
+// waitAttach waits until the Attach PTY's tmux client has exited, so the next
+// tmux command runs after it. An exiting client can otherwise race a
+// new-session and take the freshly started server down with it.
+func (s *Session) waitAttach() {
+	s.mu.Lock()
+	cmd := s.attachCmd
+	s.mu.Unlock()
+	if cmd == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // appendCapture adds the final screen to Replay when the buffer is not already

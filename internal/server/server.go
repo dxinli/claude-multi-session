@@ -44,6 +44,7 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("GET /api/sessions", s.auth(http.HandlerFunc(s.handleListSessions)))
 	s.mux.Handle("POST /api/sessions", s.auth(http.HandlerFunc(s.handleCreateSession)))
 	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleRenameSession)))
+	s.mux.Handle("POST /api/sessions/{id}/restart", s.auth(http.HandlerFunc(s.handleRestartSession)))
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
 	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
 	s.mux.Handle("GET /api/ws", s.auth(http.HandlerFunc(s.handleWS)))
@@ -188,6 +189,37 @@ func (s *Server) handleRenameSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sess.Info())
 }
 
+// restartSessionRequest: resume omitted means true, so the plain restart button
+// continues the conversation.
+type restartSessionRequest struct {
+	Resume *bool `json:"resume"`
+}
+
+func (s *Server) handleRestartSession(w http.ResponseWriter, r *http.Request) {
+	resume := true
+	if r.ContentLength != 0 {
+		var req restartSessionRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "请求格式错误")
+			return
+		}
+		if req.Resume != nil {
+			resume = *req.Resume
+		}
+	}
+	id := r.PathValue("id")
+	if err := s.mgr.Restart(r.Context(), id, resume); err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	sess, ok := s.mgr.Get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sess.Info())
+}
+
 func (s *Server) handleCloseSession(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.Close(r.Context(), r.PathValue("id")); err != nil {
 		writeManagerError(w, err)
@@ -214,13 +246,17 @@ func (s *Server) handleRoots(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeManagerError maps Session errors to HTTP statuses: a missing Session is
-// 404, and every other manager error is a client mistake (400).
+// 404, a Session that cannot be restarted because it has not exited is a
+// conflict (409), and every other manager error is a client mistake (400).
 func writeManagerError(w http.ResponseWriter, err error) {
-	if errors.Is(err, session.ErrNotFound) {
+	switch {
+	case errors.Is(err, session.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-		return
+	case errors.Is(err, session.ErrNotExited):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeError(w, http.StatusBadRequest, err.Error())
 	}
-	writeError(w, http.StatusBadRequest, err.Error())
 }
 
 // noCache stops browsers from serving stale pages from the disk cache after an

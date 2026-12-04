@@ -257,6 +257,13 @@ func (m *Manager) Restart(ctx context.Context, id string, resume bool) error {
 			}
 		}
 	}
+	// A dead pane left by remain-on-exit, or a kill that raced the exit, can keep
+	// the old tmux session around; clear it before reusing the name.
+	killCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	_ = m.opts.Runner.KillSession(killCtx, s.TmuxName())
+	cancel()
+	s.waitAttach()
+
 	s.prepareRestart(claudePath, resume, m.opts.RingSize)
 	if err := m.startSession(ctx, s); err != nil {
 		// The old process is gone, so a failed start leaves the Session exited
