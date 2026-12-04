@@ -43,6 +43,13 @@ func newTestManager(t *testing.T) (*Manager, *stubLogger) {
 // restarted service reads back.
 func newTestManagerAt(t *testing.T, dir string) (*Manager, *stubLogger) {
 	t.Helper()
+	return newTestManagerPaneAt(t, dir, func(*Session) string { return "exec sleep 30" })
+}
+
+// newTestManagerPaneAt is newTestManagerAt with a custom pane command, so a
+// test can make the pane exit on its own or capture what reached the pane.
+func newTestManagerPaneAt(t *testing.T, dir string, pane func(*Session) string) (*Manager, *stubLogger) {
+	t.Helper()
 	socket := fmt.Sprintf("cms_test_%d_%d", os.Getpid(), time.Now().UnixNano())
 	runner := &tmux.Runner{SocketName: socket}
 	t.Cleanup(func() {
@@ -53,7 +60,7 @@ func newTestManagerAt(t *testing.T, dir string) (*Manager, *stubLogger) {
 		Runner:      runner,
 		StateDir:    filepath.Join(dir, "state"),
 		Logger:      logger,
-		PaneCommand: func(*Session) string { return "exec sleep 30" },
+		PaneCommand: pane,
 	})
 	if err != nil {
 		t.Fatal(err)

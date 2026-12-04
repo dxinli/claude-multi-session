@@ -86,7 +86,9 @@ type Session struct {
 	// resume starts claude with --resume instead of --session-id, continuing the
 	// existing conversation instead of starting an empty one.
 	resume bool
-	mgr    *Manager
+	// restarting guards Restart so two requests cannot start two tmux sessions.
+	restarting bool
+	mgr        *Manager
 }
 
 func newSession(m *Manager, meta Meta) *Session {
@@ -122,6 +124,44 @@ func (s *Session) hasExited() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.exited
+}
+
+// beginRestart claims the Session for a restart and reports false when another
+// restart already holds it.
+func (s *Session) beginRestart() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.restarting {
+		return false
+	}
+	s.restarting = true
+	return true
+}
+
+func (s *Session) endRestart() {
+	s.mu.Lock()
+	s.restarting = false
+	s.mu.Unlock()
+}
+
+// prepareRestart turns an exited Session back into a startable one: the exit is
+// cleared, Replay starts empty for the new claude process, Done is replaced with
+// a fresh channel, and the Claude Session ID is kept only when resuming.
+func (s *Session) prepareRestart(claudePath string, resume bool, ringSize int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.exited = false
+	s.closed = false
+	s.monitorStopped = false
+	s.meta.ExitCode = nil
+	s.meta.ExitedAt = time.Time{}
+	s.exitCh = make(chan struct{})
+	s.ring = NewRing(ringSize)
+	if !resume {
+		s.meta.ClaudeSessionID = newID()
+	}
+	s.resume = resume
+	s.claudePath = claudePath
 }
 
 // Info returns the current Session view.
