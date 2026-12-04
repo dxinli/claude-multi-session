@@ -10,19 +10,29 @@ import (
 )
 
 func TestPaneCommandShape(t *testing.T) {
-	got := PaneCommand("/home/sakura/.local/bin/claude", "3f2b8c1e-0000-4000-8000-000000000000", "/home/sakura/code/app")
-	wantInner := `cd '/home/sakura/code/app' && exec '/home/sakura/.local/bin/claude' --session-id '3f2b8c1e-0000-4000-8000-000000000000'`
-	want := "unset PATH; exec \"$SHELL\" -lic " + shell.Quote(wantInner)
-	if got != want {
-		t.Errorf("PaneCommand = %q, want %q", got, want)
+	cases := []struct {
+		name    string
+		resume  bool
+		wantArg string
+	}{
+		{"new conversation", false, `--session-id '3f2b8c1e-0000-4000-8000-000000000000'`},
+		{"resume", true, `--resume '3f2b8c1e-0000-4000-8000-000000000000'`},
 	}
-	if !strings.HasPrefix(got, `unset PATH; exec "$SHELL" -lic `) {
-		t.Errorf("pane command does not unset PATH and use a login shell: %q", got)
+	for _, c := range cases {
+		got := PaneCommand("/home/sakura/.local/bin/claude", "3f2b8c1e-0000-4000-8000-000000000000", "/home/sakura/code/app", c.resume)
+		wantInner := `cd '/home/sakura/code/app' && exec '/home/sakura/.local/bin/claude' ` + c.wantArg
+		want := "unset PATH; exec \"$SHELL\" -lic " + shell.Quote(wantInner)
+		if got != want {
+			t.Errorf("%s: PaneCommand = %q, want %q", c.name, got, want)
+		}
+		if !strings.HasPrefix(got, `unset PATH; exec "$SHELL" -lic `) {
+			t.Errorf("%s: pane command does not unset PATH and use a login shell: %q", c.name, got)
+		}
 	}
 }
 
 func TestPaneCommandEscapesClaudeInQuotes(t *testing.T) {
-	got := PaneCommand("/home/sakura/bin/claude'beta", "id", "/home/sakura/it's a dir")
+	got := PaneCommand("/home/sakura/bin/claude'beta", "id", "/home/sakura/it's a dir", false)
 	if strings.Contains(got, `'\''`) {
 		t.Fatalf("pane command uses '\\'' inside a single-quoted string; sh would keep it literal: %q", got)
 	}
@@ -52,18 +62,27 @@ func TestPaneCommandParsesUnderSh(t *testing.T) {
 	}
 	sessionID := "3f2b8c1e-0000-4000-8000-000000000000"
 
-	pane := PaneCommand(fakeClaude, sessionID, cwd)
-	// The login shell runs PaneCommand's argument; /bin/sh stands in for it so
-	// the test does not depend on the user's shell startup files.
-	cmd := exec.Command("/bin/sh", "-c", pane)
-	cmd.Env = append(cmd.Environ(), "SHELL=/bin/sh")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("pane command failed: %v", err)
-	}
-	got := strings.TrimSpace(string(out))
-	want := cwd + "|--session-id|" + sessionID + "|"
-	if !strings.HasSuffix(got, want) {
-		t.Fatalf("fake claude saw %q, want it to end with %q; pane command was %q", got, want, pane)
+	for _, tc := range []struct {
+		name   string
+		resume bool
+		flag   string
+	}{
+		{"new conversation", false, "--session-id"},
+		{"resume", true, "--resume"},
+	} {
+		pane := PaneCommand(fakeClaude, sessionID, cwd, tc.resume)
+		// The login shell runs PaneCommand's argument; /bin/sh stands in for it so
+		// the test does not depend on the user's shell startup files.
+		cmd := exec.Command("/bin/sh", "-c", pane)
+		cmd.Env = append(cmd.Environ(), "SHELL=/bin/sh")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: pane command failed: %v", tc.name, err)
+		}
+		got := strings.TrimSpace(string(out))
+		want := cwd + "|" + tc.flag + "|" + sessionID + "|"
+		if !strings.HasSuffix(got, want) {
+			t.Fatalf("%s: fake claude saw %q, want it to end with %q; pane command was %q", tc.name, got, want, pane)
+		}
 	}
 }

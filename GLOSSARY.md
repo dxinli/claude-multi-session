@@ -59,3 +59,14 @@ _避免_：slash command、skill
 **SDK Mode**：
 以面向机器的流式输入输出启动的 `claude` CLI；它隐藏全部 **Interactive Command**。
 _避免_：聊天模式、API 模式、headless
+
+### 页面外观
+
+**Appearance Settings**（外观设置）：
+浏览器端保存的字体字号与深/浅主题；只影响 xterm.js 的绘制，不改变 **Terminal Size**。
+_避免_：显示设置、终端配置
+
+**Key Bar**（按键栏）：
+终端下方的屏幕按键行，把 Escape、Tab、方向键与 Ctrl 组合作为终端输入发送；它是普通输入之外的补充，不替代系统键盘。
+_避免_：快捷键栏、虚拟键盘
+

@@ -44,6 +44,11 @@ func runStub() {
 	for {
 		n, err := os.Stdin.Read(buf)
 		if n > 0 {
+			// EXITNOW lets a test make the pane exit with code 0.
+			if strings.Contains(string(buf[:n]), "EXITNOW") {
+				_, _ = os.Stdout.WriteString("STUB BYE\r\n")
+				return
+			}
 			_, _ = os.Stdout.WriteString("STUB ECHO " + string(buf[:n]))
 		}
 		if err != nil {
@@ -68,6 +73,12 @@ func newTestEnv(t *testing.T) *testEnv {
 // newTestEnvWithClaudePath is newTestEnv with a configured claude executable,
 // for tests that drive /api/claude against a fake claude.
 func newTestEnvWithClaudePath(t *testing.T, claudePath string) *testEnv {
+	return newTestEnvAt(t, nil)
+}
+
+// newTestEnvAt is newTestEnv with a custom pane command; nil keeps the echo stub.
+// A test that wants the pane to exit on its own uses a different command.
+func newTestEnvAt(t *testing.T, pane func(*session.Session) string) *testEnv {
 	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux 不可用，跳过 HTTP/WS 边界测试")
@@ -87,6 +98,9 @@ func newTestEnvWithClaudePath(t *testing.T, claudePath string) *testEnv {
 		t.Fatal(err)
 	}
 	stub := "exec env CMS_STUB_MAIN=1 " + shell.Quote(exe)
+	if pane == nil {
+		pane = func(*session.Session) string { return stub }
+	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := &config.Config{Token: "test-token", StateDir: stateDir, Port: 0, ClaudePath: claudePath}
@@ -94,7 +108,7 @@ func newTestEnvWithClaudePath(t *testing.T, claudePath string) *testEnv {
 		Runner:      runner,
 		StateDir:    stateDir,
 		Logger:      logger,
-		PaneCommand: func(*session.Session) string { return stub },
+		PaneCommand: pane,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -471,6 +485,134 @@ func TestSessionListCreateRenameClose(t *testing.T) {
 	resp, _ = env.req(t, http.MethodDelete, "/api/sessions/missing", "")
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("close missing = %d, want 404", resp.StatusCode)
+	}
+}
+
+func writeInput(t *testing.T, conn *websocket.Conn, text string) {
+	t.Helper()
+	input := base64.StdEncoding.EncodeToString([]byte(text))
+	if err := conn.Write(context.Background(), websocket.MessageText,
+		[]byte(`{"type":"input","data":"`+input+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readExitFrame reads frames until the exit frame and returns its code.
+func readExitFrame(t *testing.T, conn *websocket.Conn) int {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if msg := readFrame(t, conn); msg.Type == "exit" {
+			return msg.ExitCode
+		}
+	}
+	t.Fatal("没有收到 exit 帧")
+	return 0
+}
+
+// TestSessionExitAndRestart drives the exit path and both restart modes through
+// the HTTP/WS boundary: the stub exits, the list shows exited with the code,
+// Replay keeps the last screen, a plain restart continues the conversation, and
+// a restart that asks for a new conversation starts fresh. Restarting a running
+// Session is a conflict.
+func TestSessionExitAndRestart(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	sess, err := env.mgr.Create(ctx, "restarter", t.TempDir())
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := sess.Meta().ID
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), id) })
+
+	// Make the stub exit; the attached browser receives the exit frame. The
+	// first input proves the Attach path is live: the stub may have printed its
+	// ready line before pipe-pane was installed, so the echo is what Replay holds.
+	conn := env.dial(t, id)
+	writeInput(t, conn, "hello\r")
+	readUntil(t, conn, "STUB ECHO hello")
+	writeInput(t, conn, "EXITNOW\r")
+	if code := readExitFrame(t, conn); code != 0 {
+		t.Fatalf("exit frame code = %d, want 0", code)
+	}
+	conn.CloseNow()
+
+	// The list shows exited with the code, and Replay keeps the last screen.
+	_, data := env.req(t, http.MethodGet, "/api/sessions", "")
+	var exited session.Info
+	for _, s := range decodeList(t, data) {
+		if s.ID == id {
+			exited = s
+		}
+	}
+	if exited.State != session.StateExited {
+		t.Fatalf("state after exit = %q, want exited", exited.State)
+	}
+	if exited.ExitCode == nil || *exited.ExitCode != 0 {
+		t.Fatalf("exit code = %v, want 0", exited.ExitCode)
+	}
+	replayConn := env.dial(t, id)
+	first := readFrame(t, replayConn)
+	if first.Type != "scrollback" {
+		t.Fatalf("first frame after exit = %q, want scrollback", first.Type)
+	}
+	raw, err := base64.StdEncoding.DecodeString(first.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "STUB BYE") {
+		t.Fatalf("Replay after exit = %q, want the final screen", raw)
+	}
+	replayConn.CloseNow()
+
+	// Restart without a body continues the conversation (resume defaults true).
+	resp, data := env.req(t, http.MethodPost, "/api/sessions/"+id+"/restart", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("restart = %d (%s), want 200", resp.StatusCode, data)
+	}
+	if got := decodeSession(t, data); got.State != session.StateRunning || got.ExitCode != nil {
+		t.Fatalf("restarted Session = %+v, want running without an exit code", got)
+	}
+	// Replay is the new process's output only: the old conversation, whose final
+	// screen ended with STUB BYE, is gone. An empty Replay sends no scrollback
+	// frame, so input is what makes the new output arrive.
+	resumed := env.dial(t, id)
+	writeInput(t, resumed, "hello again\r")
+	restartOutput := readUntil(t, resumed, "STUB ECHO hello again")
+	if strings.Contains(restartOutput, "STUB BYE") {
+		t.Fatalf("Replay after restart = %q, want it not to hold the old conversation", restartOutput)
+	}
+
+	// A running Session cannot be restarted again.
+	resp, data = env.req(t, http.MethodPost, "/api/sessions/"+id+"/restart", `{"resume":true}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("restart of a running Session = %d (%s), want 409", resp.StatusCode, data)
+	}
+	resumed.CloseNow()
+
+	// Exit again, then start a new conversation.
+	conn2 := env.dial(t, id)
+	writeInput(t, conn2, "ping\r")
+	readUntil(t, conn2, "STUB ECHO ping")
+	writeInput(t, conn2, "EXITNOW\r")
+	readExitFrame(t, conn2)
+	conn2.CloseNow()
+
+	resp, data = env.req(t, http.MethodPost, "/api/sessions/"+id+"/restart", `{"resume":false}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("restart with a new conversation = %d (%s), want 200", resp.StatusCode, data)
+	}
+	if got := decodeSession(t, data); got.State != session.StateRunning {
+		t.Fatalf("new-conversation Session = %+v, want running", got)
+	}
+	fresh := env.dial(t, id)
+	writeInput(t, fresh, "fresh\r")
+	readUntil(t, fresh, "STUB ECHO fresh")
+	fresh.CloseNow()
+
+	resp, _ = env.req(t, http.MethodPost, "/api/sessions/missing/restart", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("restart missing = %d, want 404", resp.StatusCode)
 	}
 }
 

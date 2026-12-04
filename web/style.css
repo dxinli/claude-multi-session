@@ -6,8 +6,30 @@
   --text: #d7dce3;
   --muted: #8b94a3;
   --accent: #5ea1ff;
+  --on-accent: #06101f;
   --danger: #ff6b6b;
   --ok: #4ec9a0;
+  --term-bg: #000000;
+  --scrim: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+/* Light theme. Chosen explicitly by the Appearance Settings, never by the
+   system preference, so the page looks the same on every device. */
+:root[data-theme="light"] {
+  --bg: #f3f5f8;
+  --panel: #ffffff;
+  --panel-2: #e9edf3;
+  --line: #d3dae4;
+  --text: #1c2430;
+  --muted: #5f6b7c;
+  --accent: #1f6feb;
+  --on-accent: #ffffff;
+  --danger: #c92a2a;
+  --ok: #1c8a63;
+  --term-bg: #ffffff;
+  --scrim: rgba(20, 30, 45, 0.35);
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -33,8 +55,10 @@ button {
   cursor: pointer;
 }
 button:hover { border-color: var(--accent); }
-button.primary { background: var(--accent); border-color: var(--accent); color: #06101f; font-weight: 600; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.icon { padding: 4px 10px; display: none; }
+button.icon-only { padding: 4px 9px; line-height: 1.2; }
 
 input {
   font: inherit;
@@ -69,7 +93,15 @@ input:focus { outline: none; border-color: var(--accent); }
 .login-card p { margin: 0; color: var(--muted); }
 
 /* App layout */
-.app { display: flex; height: 100%; }
+.app { display: flex; height: 100%; height: 100dvh; }
+
+.scrim {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: var(--scrim);
+}
 
 .sidebar {
   width: 280px;
@@ -80,13 +112,14 @@ input:focus { outline: none; border-color: var(--accent); }
   flex-direction: column;
   min-height: 0;
 }
-.sidebar-head { padding: 12px; }
-.sidebar-head button { width: 100%; }
+.sidebar-head { padding: 12px; display: flex; gap: 8px; }
+.sidebar-head button.primary { width: 100%; }
+.drawer-close { display: none; }
 .new-form { padding: 0 12px 12px; display: grid; gap: 8px; }
 .new-form .row { display: flex; gap: 8px; }
 .new-form .row button { flex: 1; }
 
-.session-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
+.session-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
 .session-item {
   position: relative;
   padding: 10px 64px 10px 10px;
@@ -113,6 +146,8 @@ input:focus { outline: none; border-color: var(--accent); }
   line-height: 1.4;
 }
 .mini.danger:hover { border-color: var(--danger); color: var(--danger); }
+.session-item .restart-row { display: flex; gap: 6px; margin-top: 8px; }
+.session-item .restart-row .mini { padding: 2px 10px; }
 .list-error { margin: 0; padding: 0 12px 8px; }
 .list-error:empty { display: none; }
 .session-item:hover { background: var(--panel-2); }
@@ -128,7 +163,7 @@ input:focus { outline: none; border-color: var(--accent); }
 
 .sidebar-foot { padding: 10px 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 
-.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
 .topbar {
   height: 44px;
   display: flex;
@@ -170,28 +205,104 @@ input:focus { outline: none; border-color: var(--accent); }
 }
 
 .terminal { flex: 1; min-height: 0; padding: 6px; background: #000; }
+.badge { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+/* Appearance settings, a bottom sheet on narrow screens (where a popover under
+   the top bar would be cramped) and a popover anchored under the top bar
+   otherwise. */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  background: var(--scrim);
+}
+.settings {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.setting-label { color: var(--muted); }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 5px 12px; background: transparent; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.stepper { display: flex; align-items: center; gap: 6px; }
+.stepper button { width: 34px; padding: 4px 0; font-weight: 600; }
+.font-size { min-width: 2.2em; text-align: center; font-variant-numeric: tabular-nums; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { width: auto; }
+.setting-hint { margin: 0; color: var(--muted); font-size: 12px; }
+
+.terminal { flex: 1; min-height: 0; padding: 6px; background: var(--term-bg); }
 .terminal .xterm { height: 100%; }
-.terminal .xterm-viewport { background: #000 !important; }
+.terminal .xterm-viewport { background: var(--term-bg) !important; }
+
+/* Key Bar: only shown for terminals that cannot produce these keys
+   (coarse pointers, i.e. phones and tablets). */
+.keybar {
+  display: none;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  touch-action: manipulation;
+}
+.keybar .keyrow { display: flex; gap: 4px; }
+.keybar button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 2px;
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.keybar:not(.enabled) button { opacity: 0.45; }
+.keybar button.latch[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
 
 .empty {
   position: absolute;
-  inset: 44px 0 0 280px;
+  inset: 44px 0 0 0;
   display: grid;
   place-items: center;
   color: var(--muted);
   pointer-events: none;
+  padding: 16px;
+  text-align: center;
 }
 
-/* Phone */
+/* Phone and other narrow screens: the list becomes a drawer over the terminal,
+   and the Key Bar appears on devices without a hardware keyboard. */
 @media (max-width: 720px) {
   button.icon { display: block; }
   .session-item .actions { opacity: 1; }
+  .drawer-close { display: block; }
   .sidebar {
     position: fixed;
     top: 0;
     bottom: 0;
     left: 0;
     z-index: 10;
+    width: min(300px, 85vw);
+    flex-basis: auto;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
     box-shadow: 0 0 24px rgba(0, 0, 0, 0.5);
@@ -199,4 +310,33 @@ input:focus { outline: none; border-color: var(--accent); }
   .sidebar.open { transform: translateX(0); }
   .empty { inset: 44px 0 0 0; }
   .claude-version { max-width: 110px; font-size: 11px; }
+  .scrim.show { display: block; }
+  .keybar { display: flex; flex-direction: column; }
+  .badge { display: none; }
+  .seg button { padding: 9px 14px; }
+  .stepper button { width: 42px; padding: 8px 0; }
+  .topbar .icon-only { min-width: 36px; min-height: 36px; }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .keybar { display: flex; flex-direction: column; }
+}
+
+@media (min-width: 721px) {
+  .settings-backdrop { display: none; }
+  .settings {
+    position: absolute;
+    top: 46px;
+    left: auto;
+    right: 8px;
+    bottom: auto;
+    width: 260px;
+    border-radius: 12px;
+    padding: 12px;
+  }
+}
+
+/* Never let a fixed row of keys squeeze the terminal out on short screens. */
+@media (max-height: 420px) {
+  .keybar button { padding: 5px 2px; }
 }
