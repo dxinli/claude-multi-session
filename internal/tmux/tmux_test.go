@@ -8,6 +8,7 @@ func TestDefaultConfigFileHasRequiredOptions(t *testing.T) {
 		"history-limit",
 		"default-terminal",
 		"remain-on-exit",
+		"focus-events on",
 	} {
 		if !contains(DefaultConfigFile, want) {
 			t.Errorf("DefaultConfigFile missing %q", want)

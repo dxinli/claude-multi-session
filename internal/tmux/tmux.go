@@ -16,10 +16,14 @@ import (
 const Socket = "cms"
 
 // DefaultConfigFile is the server configuration passed with -f.
+//
+// Window size follows the attached client, and focus-events passes terminal
+// focus reports to claude so its TUI does not print a focus warning.
 const DefaultConfigFile = `set -g remain-on-exit on
 set -g prefix None
 set -g mouse off
 set -g status off
+set -g focus-events on
 set -s terminal-overrides ",xterm-256color:smcup@:rmcup@"
 set -g history-limit 10000
 set -g default-terminal "xterm-256color"
@@ -143,13 +147,15 @@ func (r *Runner) SetSessionOptions(ctx context.Context, name string) error {
 		{"status", "off"},
 		{"mouse", "off"},
 		{"remain-on-exit", "on"},
+		{"focus-events", "on"},
 	} {
 		if _, err := r.run(ctx, false, "set-option", "-t", name, kv[0], kv[1]); err != nil {
 			return err
 		}
 	}
-	// Pin the size so a later attach client does not shrink the window.
-	_, err := r.run(ctx, false, "set-option", "-w", "-t", name, "window-size", "manual")
+	// Automatic window size: the pane follows the Attach PTY, which carries the
+	// browser's Terminal Size. Session.Resize resizes that PTY.
+	_, err := r.run(ctx, false, "set-option", "-w", "-t", name, "window-size", "latest")
 	return err
 }
 
@@ -188,13 +194,6 @@ func (r *Runner) CapturePane(ctx context.Context, name string) (string, error) {
 // PipePane sets output-pipe-command for the session. command == "" removes it.
 func (r *Runner) PipePane(ctx context.Context, name, command string) error {
 	_, err := r.run(ctx, false, "pipe-pane", "-t", name, command)
-	return err
-}
-
-// ResizeWindow sets the window size and pins it to manual so later attach
-// clients do not override it.
-func (r *Runner) ResizeWindow(ctx context.Context, name string, cols, rows int) error {
-	_, err := r.run(ctx, false, "resize-window", "-t", name, "-x", strconv.Itoa(cols), "-y", strconv.Itoa(rows))
 	return err
 }
 

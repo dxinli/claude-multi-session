@@ -58,9 +58,6 @@ func (m *Manager) startSession(ctx context.Context, s *Session) error {
 	if err := m.startAttach(s); err != nil {
 		return err
 	}
-	if err := m.opts.Runner.ResizeWindow(ctx, s.TmuxName(), s.meta.Cols, s.meta.Rows); err != nil {
-		return err
-	}
 
 	go s.readLoop()
 	go s.drainLoop()
