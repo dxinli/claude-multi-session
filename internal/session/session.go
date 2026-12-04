@@ -83,7 +83,10 @@ type Session struct {
 	pipe      string
 
 	claudePath string
-	mgr        *Manager
+	// resume starts claude with --resume instead of --session-id, continuing the
+	// existing conversation instead of starting an empty one.
+	resume bool
+	mgr    *Manager
 }
 
 func newSession(m *Manager, meta Meta) *Session {

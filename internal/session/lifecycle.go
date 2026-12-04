@@ -297,5 +297,8 @@ func (m *Manager) paneCommand(s *Session) string {
 	if m.opts.PaneCommand != nil {
 		return m.opts.PaneCommand(s)
 	}
-	return claude.PaneCommand(s.claudePath, s.meta.ClaudeSessionID, s.meta.Cwd)
+	s.mu.Lock()
+	resume := s.resume
+	s.mu.Unlock()
+	return claude.PaneCommand(s.claudePath, s.meta.ClaudeSessionID, s.meta.Cwd, resume)
 }
