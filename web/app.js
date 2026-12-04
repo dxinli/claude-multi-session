@@ -21,6 +21,14 @@
   const newError = el('new-error');
   const sessionError = el('session-error');
   const sidebar = el('sidebar');
+  const scrim = el('scrim');
+  const settingsEl = el('settings');
+  const settingsBtn = el('btn-settings');
+  const settingsBackdrop = el('settings-backdrop');
+  const fontSizeEl = el('font-size');
+  const cursorBlinkEl = el('cursor-blink');
+  const keybar = el('keybar');
+  const ctrlLatch = el('key-ctrl');
 
   let term = null;
   let fitAddon = null;
@@ -40,7 +48,9 @@
 
   function b64encode(bytes) {
     let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
     return btoa(bin);
   }
 
@@ -265,6 +275,7 @@
         emptyEl.classList.remove('hidden');
         badgeEl.classList.add('hidden');
         titleEl.textContent = '选择或新建一个会话';
+        setKeybarEnabled(false);
       }
       await refreshSessions();
     } catch (err) {
@@ -310,11 +321,17 @@
     updateHeader(s);
     emptyEl.classList.add('hidden');
     newForm.classList.add('hidden');
-    sidebar.classList.remove('open');
+    closeDrawer();
     ensureTerm();
     term.reset();
+    setKeybarEnabled(true);
     renderSessions(sessions);
     connect(s.id);
+  }
+
+  function setKeybarEnabled(on) {
+    keybar.classList.toggle('enabled', on);
+    if (!on) setCtrlLatch(false);
   }
 
   // New session form.
@@ -349,36 +366,178 @@
     }
   });
 
+  // ---------- drawer ----------
+
+  function openDrawer() {
+    sidebar.classList.add('open');
+    scrim.classList.add('show');
+  }
+
+  function closeDrawer() {
+    sidebar.classList.remove('open');
+    scrim.classList.remove('show');
+  }
+
+  el('btn-menu').addEventListener('click', () => {
+    if (sidebar.classList.contains('open')) closeDrawer();
+    else openDrawer();
+  });
+
+  el('btn-close-sidebar').addEventListener('click', closeDrawer);
+  scrim.addEventListener('click', closeDrawer);
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (sidebar.classList.contains('open')) {
+      closeDrawer();
+      return;
+    }
+    if (!settingsEl.classList.contains('hidden')) {
+      closeSettings();
+    }
+  });
+
+  // ---------- appearance ----------
+
+  // Appearance Settings live in this browser only: the font size and theme
+  // change how xterm.js draws, never the Session's Terminal Size (DESIGN §18).
+  const settingsKey = 'cms.appearance.v1';
+  const fontSizeMin = 10;
+  const fontSizeMax = 28;
+  const themes = {
+    dark: {
+      background: '#000000',
+      foreground: '#d7dce3',
+      cursor: '#5ea1ff',
+      cursorAccent: '#000000',
+      selectionBackground: 'rgba(94, 161, 255, 0.35)'
+    },
+    light: {
+      background: '#ffffff',
+      foreground: '#1c2430',
+      cursor: '#1f6feb',
+      cursorAccent: '#ffffff',
+      selectionBackground: 'rgba(31, 111, 235, 0.25)'
+    }
+  };
+  let appearance = loadAppearance();
+
+  function loadAppearance() {
+    const defaults = { theme: 'dark', fontSize: 14, cursorBlink: true };
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(settingsKey)) || {};
+    } catch (e) { /* storage unavailable or corrupt: use defaults */ }
+    const fontSize = Number(saved.fontSize);
+    return {
+      theme: saved.theme === 'light' ? 'light' : 'dark',
+      fontSize: Number.isInteger(fontSize) && fontSize >= fontSizeMin && fontSize <= fontSizeMax
+        ? fontSize : defaults.fontSize,
+      cursorBlink: saved.cursorBlink !== false
+    };
+  }
+
+  function saveAppearance() {
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(appearance));
+    } catch (e) { /* private mode or full storage: settings last for this page only */ }
+  }
+
+  function applyAppearance() {
+    document.documentElement.dataset.theme = appearance.theme;
+    fontSizeEl.textContent = String(appearance.fontSize);
+    cursorBlinkEl.checked = appearance.cursorBlink;
+    for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
+      b.setAttribute('aria-pressed', b.dataset.themeChoice === appearance.theme ? 'true' : 'false');
+    }
+    document.getElementById('font-dec').disabled = appearance.fontSize <= fontSizeMin;
+    document.getElementById('font-inc').disabled = appearance.fontSize >= fontSizeMax;
+    if (term) {
+      term.options.fontSize = appearance.fontSize;
+      term.options.cursorBlink = appearance.cursorBlink;
+      term.options.theme = themes[appearance.theme];
+      scheduleFit(0);
+    }
+  }
+
+  function setAppearance(patch) {
+    appearance = Object.assign({}, appearance, patch);
+    saveAppearance();
+    applyAppearance();
+  }
+
+  function openSettings() {
+    settingsEl.classList.remove('hidden');
+    settingsBackdrop.classList.remove('hidden');
+    settingsBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeSettings() {
+    settingsEl.classList.add('hidden');
+    settingsBackdrop.classList.add('hidden');
+    settingsBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  settingsBtn.addEventListener('click', () => {
+    if (settingsEl.classList.contains('hidden')) openSettings();
+    else closeSettings();
+  });
+
+  for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
+    b.addEventListener('click', () => setAppearance({ theme: b.dataset.themeChoice }));
+  }
+
+  document.getElementById('font-dec').addEventListener('click', () => {
+    setAppearance({ fontSize: Math.max(fontSizeMin, appearance.fontSize - 1) });
+  });
+
+  document.getElementById('font-inc').addEventListener('click', () => {
+    setAppearance({ fontSize: Math.min(fontSizeMax, appearance.fontSize + 1) });
+  });
+
+  cursorBlinkEl.addEventListener('change', () => {
+    setAppearance({ cursorBlink: cursorBlinkEl.checked });
+  });
+
+  // The backdrop covers the page on narrow screens, so a tap anywhere outside
+  // the sheet closes it. Wide screens hide the backdrop and use this instead.
+  settingsBackdrop.addEventListener('click', closeSettings);
+
+  document.addEventListener('click', (ev) => {
+    if (settingsEl.classList.contains('hidden')) return;
+    if (settingsEl.contains(ev.target) || settingsBtn.contains(ev.target)) return;
+    closeSettings();
+  });
+
   // ---------- terminal ----------
 
   function ensureTerm() {
     if (term) return;
     term = new Terminal({
       fontFamily: '"Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: 14,
-      cursorBlink: true,
+      fontSize: appearance.fontSize,
+      cursorBlink: appearance.cursorBlink,
       scrollback: 5000,
-      theme: {
-        background: '#000000',
-        foreground: '#d7dce3',
-        cursor: '#5ea1ff',
-        selectionBackground: 'rgba(94, 161, 255, 0.35)'
-      }
+      theme: themes[appearance.theme]
     });
     fitAddon = new FitAddon.FitAddon();
     term.loadAddon(fitAddon);
     term.open(termEl);
 
     term.onData((data) => {
-      if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'input', data: encodeText(data) }));
-      }
+      sendInput(consumeCtrlLatch(data));
     });
 
     if ('ResizeObserver' in window) {
       new ResizeObserver(() => scheduleFit(150)).observe(termEl);
     } else {
       window.addEventListener('resize', () => scheduleFit(150));
+    }
+  }
+
+  function sendInput(text) {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'input', data: encodeText(text) }));
     }
   }
 
@@ -403,6 +562,75 @@
       }
     }
   }
+
+  // ---------- key bar ----------
+
+  // The bytes each key sends, exactly as a hardware keyboard would.
+  const keyBytes = {
+    esc: '\x1b',
+    tab: '\t',
+    'shift-tab': '\x1b[Z',
+    enter: '\r',
+    left: '\x1b[D',
+    up: '\x1b[A',
+    down: '\x1b[B',
+    right: '\x1b[C',
+    'ctrl-a': '\x01',
+    'ctrl-c': '\x03',
+    'ctrl-d': '\x04',
+    'ctrl-e': '\x05',
+    'ctrl-l': '\x0c',
+    'ctrl-r': '\x12',
+    'ctrl-u': '\x15'
+  };
+
+  function setCtrlLatch(on) {
+    ctrlLatch.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  // Ctrl combos: pressing Ctrl once latches it for the next character
+  // typed on the system keyboard (or key bar) and then releases. Pressing it
+  // a second time cancels. The mapping mirrors a terminal's Ctrl+<key>.
+  function ctrlByteFor(ch) {
+    const code = ch.charCodeAt(0);
+    if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(code - 0x60); // a-z
+    if (code >= 0x41 && code <= 0x5a) return String.fromCharCode(code - 0x40); // A-Z
+    if (code === 0x20) return '\x00';
+    if (code === 0x3f) return '\x7f'; // Ctrl-?
+    return null;
+  }
+
+  // A latched Ctrl only applies to plain characters; special keys release it
+  // untouched, so Ctrl followed by an arrow is just an arrow.
+  function consumeCtrlLatch(text) {
+    if (ctrlLatch.getAttribute('aria-pressed') !== 'true') return text;
+    if (text.length !== 1 || /[\x00-\x1f]/.test(text)) {
+      setCtrlLatch(false);
+      return text;
+    }
+    setCtrlLatch(false);
+    const b = ctrlByteFor(text);
+    return b === null ? text : b;
+  }
+
+  // Tapping a key must not move focus off the terminal: on a phone that would
+  // close the system keyboard the user is typing on.
+  keybar.addEventListener('pointerdown', (ev) => {
+    if (ev.target.closest('button')) ev.preventDefault();
+  });
+
+  ctrlLatch.addEventListener('click', () => {
+    setCtrlLatch(ctrlLatch.getAttribute('aria-pressed') !== 'true');
+  });
+
+  keybar.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('button[data-key]');
+    if (!btn) return;
+    ev.preventDefault();
+    const bytes = keyBytes[btn.dataset.key];
+    if (!bytes) return;
+    sendInput(consumeCtrlLatch(bytes));
+  });
 
   // ---------- websocket ----------
 
@@ -501,6 +729,7 @@
         }
         if (term) term.write('\r\n\x1b[31m[会话已退出]\x1b[0m\r\n');
         currentId = null;
+        setKeybarEnabled(false);
         refreshSessions();
         break;
       default:
@@ -525,13 +754,37 @@
     for (const chunk of chunks) term.write(chunk);
   }
 
-  // ---------- misc ----------
+  // ---------- viewport ----------
 
-  el('btn-menu').addEventListener('click', () => {
-    sidebar.classList.toggle('open');
+  // Keep the view on the last line when the keyboard opens, the drawer closes
+  // or the font changes, so the prompt is never pushed off screen.
+  function scrollToBottom() {
+    if (term && term.buffer && term.buffer.active) {
+      term.scrollToBottom();
+    }
+  }
+
+  if ('visualViewport' in window) {
+    window.visualViewport.addEventListener('resize', () => {
+      scheduleFit(100);
+      scrollToBottom();
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    scheduleFit(150);
+    if (window.innerWidth > 720) closeDrawer();
   });
 
-  window.addEventListener('resize', () => scheduleFit(150));
+  if ('matchMedia' in window) {
+    const narrow = window.matchMedia('(max-width: 720px)');
+    const onChange = () => { if (!narrow.matches) closeDrawer(); };
+    if (narrow.addEventListener) narrow.addEventListener('change', onChange);
+  }
+
+  // ---------- misc ----------
+
+  applyAppearance();
 
   boot();
 })();

@@ -215,8 +215,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - 关闭当前会话时，页面断开 **Attach**、清空终端并回到空状态。
 - 右侧：填满窗口的 xterm.js 终端。
 - 顶栏：连接状态、claude 版本、更新、设置（字号、主题）。
-- 手机：列表收进抽屉；屏幕按键栏发送 Escape、Tab、方向键、Ctrl 及常用组合。
-- 终端设置：字体与字号、主题（深/浅）、光标闪烁。
+- 手机：列表收进带遮罩的抽屉，☰ 在选中会话后仍可重新打开。**Key Bar** 发送 Escape、Tab、Shift+Tab、Enter、四个方向键，以及 Ctrl-C/D/L/R/U/A/E；`Ctrl` 是可锁定的修饰键，锁定后下一次字符输入以 Ctrl 组合发送。按键栏只在窄屏或触摸设备上显示。
+- 终端设置（顶栏 Aa）：字号 10–28、主题（深/浅）、光标闪烁；窄屏是底部弹层，宽屏是顶栏下的弹层。设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**（§18）。
 - **Replay** 处理：收到 `scrollback` 时 `term.reset()`，写入字节，滚到底部；收到 `output` 时经 requestAnimationFrame 缓冲写入。
 - 重连：关闭处理器以指数退避重试（1、2、4……上限 30 秒），成功后走回放路径。
 
@@ -277,6 +277,13 @@ xterm.js 放在 `web/vendor/xterm/` 下并内嵌。具体分发形态（UMD 脚�
 ## 17. 待定点
 
 - xterm.js 的发行包与版本。
-- 手机按键栏的确切按键集合。
 - 是否允许任意绝对 **Working Directory**，还是仅限配置的 roots；目前两者都允许，roots 仅作选择器默认值。
 - 环形缓冲区大小：每个 **Session** 1 MiB；会话很多时再评估。
+
+## 18. 页面外观模型
+
+浏览器页面分三层：
+
+- **Terminal Size** 是 tmux 与 pane 的网格大小，只由 **Attach PTY** 的尺寸决定。
+- 浏览器的字体大小与深/浅主题只改变 xterm.js 怎样绘制与换行，不改变 **Terminal Size**，所以手机上放大字号不会让其他 **Attach** 看到的网格跟着变化。
+- 这两项设置存在浏览器 `localStorage`，按设备保留：手机用的字号不必传回桌面。
