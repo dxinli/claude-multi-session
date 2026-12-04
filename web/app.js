@@ -21,6 +21,12 @@
   const newError = el('new-error');
   const sessionError = el('session-error');
   const sidebar = el('sidebar');
+  const versionEl = el('claude-version');
+  const updateBtn = el('btn-update');
+  const claudePanel = el('claude-panel');
+  const claudePanelTitle = el('claude-panel-title');
+  const claudeStatus = el('claude-status');
+  const claudeOutput = el('claude-output');
 
   let term = null;
   let fitAddon = null;
@@ -35,6 +41,7 @@
   let reconnectTimer = null;
   let fitTimer = null;
   let pollTimer = null;
+  let claudePath = '';
 
   // ---------- helpers ----------
 
@@ -84,6 +91,9 @@
     if (!res.ok) {
       const err = new Error((body && body.error) || ('HTTP ' + res.status));
       err.status = res.status;
+      // Keep the parsed body: the update endpoint returns the CLI output
+      // alongside the error, and the page shows both.
+      err.body = body;
       throw err;
     }
     return body;
@@ -127,6 +137,7 @@
       roots = (rootInfo && rootInfo.roots) || [];
       showApp();
       renderSessions(list);
+      loadClaudeInfo();
       startPolling();
       scheduleFit(0);
     } catch (err) {
@@ -134,6 +145,72 @@
       if (err.status !== 401) loginError.textContent = err.message;
     }
   }
+
+  // ---------- claude version and update ----------
+
+  // showClaudeVersion puts what `claude --version` reports in the top bar. A
+  // failed lookup still ends with a label and the reason as a tooltip, so the
+  // bar never stays on the placeholder.
+  function showClaudeVersion(info) {
+    if (info && info.version) {
+      if (info.path !== undefined) claudePath = info.path || '';
+      versionEl.textContent = 'claude v' + info.version;
+      versionEl.classList.remove('unknown');
+      versionEl.title = claudePath;
+    } else {
+      versionEl.textContent = 'claude 版本未知';
+      versionEl.classList.add('unknown');
+      versionEl.title = (info && info.error) || '';
+    }
+  }
+
+  function showClaudePanel(title, status, output) {
+    claudePanelTitle.textContent = title;
+    claudeStatus.textContent = status || '';
+    claudeOutput.textContent = output || '';
+    claudePanel.classList.remove('hidden');
+    claudePanel.open = true;
+  }
+
+  async function loadClaudeInfo() {
+    try {
+      showClaudeVersion(await api('/api/claude'));
+    } catch (err) {
+      if (err.status === 401) return;
+      showClaudeVersion({ error: err.message });
+    }
+  }
+
+  // runUpdate executes `claude update` and shows its output. The button is
+  // re-enabled in `finally`, and failures display the CLI output and the error
+  // instead of leaving the user waiting.
+  async function runUpdate() {
+    updateBtn.disabled = true;
+    updateBtn.textContent = '更新中…';
+    try {
+      const result = await api('/api/claude/update', { method: 'POST' });
+      const version = (result && result.version) || '';
+      if (version) showClaudeVersion({ version: version });
+      const running = sessions.filter((s) => s.state !== 'exited').length;
+      let status = version ? '现在安装的是 v' + version + '。' : '';
+      if (running) {
+        status += '运行中的 ' + running + ' 个会话要重启后才使用新版本。';
+      }
+      const output = (result && result.output) || '（claude update 没有输出）';
+      showClaudePanel('claude update 完成', status, output);
+    } catch (err) {
+      const body = err.body || {};
+      let status = '更新失败：' + err.message;
+      const running = sessions.filter((s) => s.state !== 'exited').length;
+      if (running) status += '\n运行中的会话仍在用旧版本，未受影响。';
+      showClaudePanel('claude update 失败', status, body.output || '（没有输出）');
+    } finally {
+      updateBtn.disabled = false;
+      updateBtn.textContent = '更新';
+    }
+  }
+
+  updateBtn.addEventListener('click', runUpdate);
 
   // ---------- sessions ----------
 

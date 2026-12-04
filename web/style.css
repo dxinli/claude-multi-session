@@ -138,8 +138,36 @@ input:focus { outline: none; border-color: var(--accent); }
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
-.title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .badge { color: var(--muted); font-size: 12px; margin-left: auto; white-space: nowrap; }
+
+/* claude version and update, in the top bar */
+.claude-box { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.claude-version {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 170px;
+}
+.claude-version.unknown { color: var(--danger); }
+.topbar .mini { flex: 0 0 auto; }
+.claude-panel {
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  padding: 6px 12px 8px;
+  max-height: 32vh;
+  overflow: auto;
+}
+.claude-panel summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.claude-status { margin: 6px 0 0; font-size: 12px; color: var(--muted); white-space: pre-line; }
+.claude-output {
+  margin: 6px 0 0;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 
 .terminal { flex: 1; min-height: 0; padding: 6px; background: #000; }
 .terminal .xterm { height: 100%; }
@@ -170,4 +198,5 @@ input:focus { outline: none; border-color: var(--accent); }
   }
   .sidebar.open { transform: translateX(0); }
   .empty { inset: 44px 0 0 0; }
+  .claude-version { max-width: 110px; font-size: 11px; }
 }

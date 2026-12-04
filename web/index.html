@@ -45,7 +45,18 @@
         <button id="btn-menu" class="icon" title="会话列表">☰</button>
         <span id="title" class="title">选择或新建一个会话</span>
         <span id="badge" class="badge hidden"></span>
+        <div class="claude-box">
+          <span id="claude-version" class="claude-version" title="">claude …</span>
+          <button id="btn-update" class="mini" title="执行 claude update">更新</button>
+        </div>
       </header>
+      <details id="claude-panel" class="claude-panel hidden">
+        <summary>
+          <span id="claude-panel-title">claude update</span>
+        </summary>
+        <p id="claude-status" class="claude-status"></p>
+        <pre id="claude-output" class="claude-output"></pre>
+      </details>
       <div id="terminal" class="terminal"></div>
       <div id="empty" class="empty">左侧列表中选择一个会话，或新建会话。</div>
     </main>
