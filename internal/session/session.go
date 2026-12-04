@@ -1,0 +1,238 @@
+// Package session owns Session policy: lifecycle, tmux interaction, the Attach
+// PTY, Live Output capture, Replay and metadata.
+package session
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"sync"
+	"time"
+)
+
+// Logger is the small logging surface used by the manager.
+type Logger interface {
+	Info(msg string, args ...any)
+	Error(msg string, args ...any)
+}
+
+// State is the Session State exposed to clients.
+type State string
+
+const (
+	StateRunning  State = "running"
+	StateAttached State = "attached"
+	StateExited   State = "exited"
+)
+
+// Meta is the Session metadata. It is persisted in sessions.json.
+type Meta struct {
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Cwd             string    `json:"cwd"`
+	Tool            string    `json:"tool"`
+	ClaudeSessionID string    `json:"claudeSessionId"`
+	Command         string    `json:"command,omitempty"`
+	CreatedAt       time.Time `json:"createdAt"`
+	Cols            int       `json:"cols"`
+	Rows            int       `json:"rows"`
+	ExitCode        *int      `json:"exitCode,omitempty"`
+	ExitedAt        time.Time `json:"exitedAt,omitempty"`
+}
+
+// Info is the Session view returned by the HTTP API.
+type Info struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Cwd          string    `json:"cwd"`
+	State        State     `json:"state"`
+	CreatedAt    time.Time `json:"createdAt"`
+	LastOutputAt time.Time `json:"lastOutputAt"`
+	ExitCode     *int      `json:"exitCode,omitempty"`
+	Cols         int       `json:"cols"`
+	Rows         int       `json:"rows"`
+}
+
+// Subscriber is one Attach.
+type Subscriber struct {
+	Out chan []byte
+}
+
+// Session is one Session: metadata, Attach PTY, capture FIFO, Replay buffer and
+// subscribers.
+type Session struct {
+	mu sync.Mutex
+
+	meta   Meta
+	exited bool
+	closed bool
+	last   time.Time
+
+	ring   *Ring
+	subs   map[*Subscriber]struct{}
+	exitCh chan struct{}
+
+	ptyFile   *os.File
+	attachCmd *exec.Cmd
+	pipeFile  *os.File
+	pipe      string
+
+	claudePath string
+	mgr        *Manager
+}
+
+func newSession(m *Manager, meta Meta) *Session {
+	return &Session{
+		meta: meta,
+		ring: NewRing(defaultRingSize),
+		subs: make(map[*Subscriber]struct{}),
+		mgr:  m,
+	}
+}
+
+func tmuxName(id string) string { return "cms_" + id }
+
+// TmuxName returns the tmux session name.
+func (s *Session) TmuxName() string { return tmuxName(s.meta.ID) }
+
+// Meta returns a copy of the metadata.
+func (s *Session) Meta() Meta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.meta
+}
+
+// Info returns the current Session view.
+func (s *Session) Info() Info {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := StateRunning
+	switch {
+	case s.exited:
+		state = StateExited
+	case len(s.subs) > 0:
+		state = StateAttached
+	}
+	info := Info{
+		ID:           s.meta.ID,
+		Name:         s.meta.Name,
+		Cwd:          s.meta.Cwd,
+		State:        state,
+		CreatedAt:    s.meta.CreatedAt,
+		LastOutputAt: s.last,
+		Cols:         s.meta.Cols,
+		Rows:         s.meta.Rows,
+	}
+	if s.meta.ExitCode != nil {
+		code := *s.meta.ExitCode
+		info.ExitCode = &code
+	}
+	return info
+}
+
+// Subscribe registers an Attach. The snapshot is taken atomically with the
+// registration, so Replay and the live stream have no gap.
+func (s *Session) Subscribe() (*Subscriber, []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := &Subscriber{Out: make(chan []byte, subscriberBuffer)}
+	s.subs[sub] = struct{}{}
+	return sub, s.ring.Snapshot()
+}
+
+// Unsubscribe removes an Attach.
+func (s *Session) Unsubscribe(sub *Subscriber) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.subs, sub)
+}
+
+// WriteInput sends bytes to the Attach PTY.
+func (s *Session) WriteInput(b []byte) error {
+	s.mu.Lock()
+	pt := s.ptyFile
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || pt == nil {
+		return errors.New("会话未连接")
+	}
+	_, err := pt.Write(b)
+	return err
+}
+
+// Resize changes the Terminal Size and pins the pane to it.
+func (s *Session) Resize(ctx context.Context, cols, rows int) error {
+	cols, rows = clampSize(cols, rows)
+	if err := s.mgr.opts.Runner.ResizeWindow(ctx, s.TmuxName(), cols, rows); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.meta.Cols = cols
+	s.meta.Rows = rows
+	s.mu.Unlock()
+	s.mgr.persist()
+	return nil
+}
+
+// Done returns a channel closed when the Session exits.
+func (s *Session) Done() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exitCh == nil {
+		s.exitCh = make(chan struct{})
+	}
+	return s.exitCh
+}
+
+// broadcast appends Live Output and fans it out. The lock is held only for the
+// ring write and non-blocking sends: a slow Attach drops chunks, never blocks.
+func (s *Session) broadcast(p []byte) {
+	chunk := Clone(p)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ring.Write(chunk)
+	s.last = time.Now()
+	for sub := range s.subs {
+		select {
+		case sub.Out <- chunk:
+		default:
+		}
+	}
+}
+
+// markExited records the exit and closes Done. The caller captures the screen
+// first.
+func (s *Session) markExited(code int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exited {
+		return
+	}
+	s.exited = true
+	t := time.Now()
+	s.meta.ExitedAt = t
+	s.meta.ExitCode = &code
+	if s.exitCh != nil {
+		close(s.exitCh)
+	} else {
+		s.exitCh = make(chan struct{})
+		close(s.exitCh)
+	}
+}
+
+func clampSize(cols, rows int) (int, int) {
+	if cols < 2 {
+		cols = defaultCols
+	}
+	if cols > 500 {
+		cols = 500
+	}
+	if rows < 2 {
+		rows = defaultRows
+	}
+	if rows > 300 {
+		rows = 300
+	}
+	return cols, rows
+}

@@ -1,0 +1,280 @@
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dxinli/claude-multi-session/internal/claude"
+	"github.com/dxinli/claude-multi-session/internal/tmux"
+)
+
+const (
+	defaultCols     = 120
+	defaultRows     = 36
+	defaultRingSize = 1024 * 1024
+)
+
+// ErrNotFound means no Session has that ID.
+var ErrNotFound = errors.New("会话不存在")
+
+// Options configure a Manager. Tests supply a PaneCommand that runs a stub
+// program instead of claude.
+type Options struct {
+	Runner   *tmux.Runner
+	StateDir string
+	Logger   Logger
+	Cols     int
+	Rows     int
+	RingSize int
+	// PaneCommand builds the tmux pane command for a new Session. When nil the
+	// real claude command is used.
+	PaneCommand func(*Session) string
+}
+
+// Manager owns all Sessions and their metadata.
+type Manager struct {
+	mu       sync.Mutex
+	opts     Options
+	sessions map[string]*Session
+	metaPath string
+}
+
+// NewManager creates the state directory and restores persisted metadata.
+//
+// Restored Sessions are marked exited: reconnecting live tmux sessions after a
+// service restart is handled separately (ticket #5).
+func NewManager(opts Options) (*Manager, error) {
+	if opts.Runner == nil {
+		opts.Runner = &tmux.Runner{}
+	}
+	if opts.Logger == nil {
+		opts.Logger = discardLogger{}
+	}
+	if opts.Cols == 0 {
+		opts.Cols = defaultCols
+	}
+	if opts.Rows == 0 {
+		opts.Rows = defaultRows
+	}
+	if opts.RingSize == 0 {
+		opts.RingSize = defaultRingSize
+	}
+	if opts.StateDir == "" {
+		return nil, errors.New("缺少状态目录")
+	}
+	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(opts.StateDir, "pipes"), 0o700); err != nil {
+		return nil, err
+	}
+
+	m := &Manager{
+		opts:     opts,
+		sessions: make(map[string]*Session),
+		metaPath: filepath.Join(opts.StateDir, "sessions.json"),
+	}
+	m.load()
+	return m, nil
+}
+
+// Create validates cwd, picks a unique Session Name, and starts the Session.
+func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error) {
+	if strings.TrimSpace(cwd) == "" {
+		return nil, errors.New("必须指定工作目录")
+	}
+	st, err := os.Stat(cwd)
+	if err != nil {
+		return nil, fmt.Errorf("工作目录不可访问: %s", cwd)
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("工作目录不是目录: %s", cwd)
+	}
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return nil, err
+	}
+
+	claudePath := ""
+	if m.opts.PaneCommand == nil {
+		claudePath, err = claude.ResolvePath("")
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	base := strings.TrimSpace(name)
+	if base == "" {
+		base = filepath.Base(abs)
+	}
+	var taken []string
+	for _, s := range m.sessions {
+		if s.Info().State != StateExited {
+			taken = append(taken, s.Meta().Name)
+		}
+	}
+	now := time.Now()
+	meta := Meta{
+		ID:              newID(),
+		Name:            UniqueName(base, taken),
+		Cwd:             abs,
+		Tool:            "claude",
+		ClaudeSessionID: newID(),
+		CreatedAt:       now,
+		Cols:            m.opts.Cols,
+		Rows:            m.opts.Rows,
+	}
+	s := newSession(m, meta)
+	s.claudePath = claudePath
+	s.ring = NewRing(m.opts.RingSize)
+
+	if err := m.startSession(ctx, s); err != nil {
+		s.cleanupFailed()
+		return nil, err
+	}
+	m.sessions[meta.ID] = s
+	m.persistLocked()
+	return s, nil
+}
+
+// List returns all Sessions, oldest first.
+func (m *Manager) List() []Info {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Info, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		out = append(out, s.Info())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out
+}
+
+// Get returns the Session with the given ID.
+func (m *Manager) Get(id string) (*Session, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	return s, ok
+}
+
+// Shutdown detaches every Session from its Attach PTY and FIFO but leaves the
+// tmux sessions running.
+func (m *Manager) Shutdown() {
+	m.mu.Lock()
+	sessions := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		sessions = append(sessions, s)
+	}
+	m.mu.Unlock()
+	for _, s := range sessions {
+		s.detach()
+	}
+}
+
+// persist rewrites sessions.json from the current Sessions.
+func (m *Manager) persist() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.persistLocked()
+}
+
+// persistLocked is persist for callers that already hold m.mu.
+func (m *Manager) persistLocked() {
+	metas := make([]Meta, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		metas = append(metas, s.Meta())
+	}
+	sort.Slice(metas, func(i, j int) bool { return metas[i].CreatedAt.Before(metas[j].CreatedAt) })
+	if err := writeJSONAtomic(m.metaPath, metas); err != nil {
+		m.opts.Logger.Error("写 sessions.json 失败", "err", err)
+	}
+}
+
+func (m *Manager) load() {
+	data, err := os.ReadFile(m.metaPath)
+	if err != nil {
+		return
+	}
+	var metas []Meta
+	if err := json.Unmarshal(data, &metas); err != nil {
+		m.opts.Logger.Error("解析 sessions.json 失败", "err", err)
+		return
+	}
+	for _, meta := range metas {
+		s := newSession(m, meta)
+		s.exited = true
+		m.sessions[meta.ID] = s
+	}
+}
+
+func writeJSONAtomic(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".sessions-*.json")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+// UniqueName returns base when free, else base-2, base-3, ...
+func UniqueName(base string, taken []string) string {
+	used := make(map[string]bool, len(taken))
+	for _, n := range taken {
+		used[n] = true
+	}
+	if !used[base] {
+		return base
+	}
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d", base, i)
+		if !used[candidate] {
+			return candidate
+		}
+	}
+}
+
+// newID returns a random UUID (version 4).
+func newID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+type discardLogger struct{}
+
+func (discardLogger) Info(string, ...any)  {}
+func (discardLogger) Error(string, ...any) {}

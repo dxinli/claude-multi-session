@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>claude-multi-session</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <h1>claude-multi-session</h1>
+      <p>输入配置文件中的 token 登录。</p>
+      <input id="token" type="password" placeholder="token" autocomplete="current-password" required>
+      <button type="submit">登录</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside id="sidebar" class="sidebar">
+      <header class="sidebar-head">
+        <button id="btn-new" class="primary">＋ 新建会话</button>
+      </header>
+      <form id="new-form" class="new-form hidden">
+        <input id="new-name" type="text" placeholder="会话名（可选）">
+        <input id="new-cwd" type="text" placeholder="工作目录（必填，绝对路径）" required>
+        <div class="row">
+          <button type="submit" class="primary">创建</button>
+          <button type="button" id="btn-cancel-new">取消</button>
+        </div>
+        <p id="new-error" class="error"></p>
+      </form>
+      <ul id="session-list" class="session-list"></ul>
+      <footer class="sidebar-foot">
+        <span id="conn" class="conn">未连接</span>
+      </footer>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button id="btn-menu" class="icon" title="会话列表">☰</button>
+        <span id="title" class="title">选择或新建一个会话</span>
+        <span id="badge" class="badge hidden"></span>
+      </header>
+      <div id="terminal" class="terminal"></div>
+      <div id="empty" class="empty">左侧列表中选择一个会话，或新建会话。</div>
+    </main>
+  </div>
+
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/addon-fit/addon-fit.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
