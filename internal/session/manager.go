@@ -26,6 +26,11 @@ const (
 // ErrNotFound means no Session has that ID.
 var ErrNotFound = errors.New("会话不存在")
 
+// ErrNotExited means Restart was asked to restart a Session that is still
+// running. Only an exited Session can be restarted: its tmux session and Attach
+// PTY are already gone.
+var ErrNotExited = errors.New("会话尚未退出，只有已退出的会话可以重启")
+
 // Options configure a Manager. Tests supply a PaneCommand that runs a stub
 // program instead of claude.
 type Options struct {
