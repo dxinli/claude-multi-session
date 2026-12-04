@@ -79,8 +79,10 @@ type Session struct {
 
 	ptyFile   *os.File
 	attachCmd *exec.Cmd
-	pipeFile  *os.File
-	pipe      string
+	// attachDone closes when the Attach PTY's tmux client exits.
+	attachDone chan struct{}
+	pipeFile   *os.File
+	pipe       string
 
 	claudePath string
 	// resume starts claude with --resume instead of --session-id, continuing the

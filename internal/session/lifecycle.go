@@ -74,11 +74,16 @@ func (m *Manager) startAttach(s *Session) error {
 	if err != nil {
 		return fmt.Errorf("启动 Attach PTY 失败: %w", err)
 	}
+	done := make(chan struct{})
 	s.mu.Lock()
 	s.ptyFile = pt
 	s.attachCmd = cmd
+	s.attachDone = done
 	s.mu.Unlock()
-	go func() { _ = cmd.Wait() }()
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
 	return nil
 }
 
@@ -213,16 +218,11 @@ func (s *Session) exit(code int) {
 // new-session and take the freshly started server down with it.
 func (s *Session) waitAttach() {
 	s.mu.Lock()
-	cmd := s.attachCmd
+	done := s.attachDone
 	s.mu.Unlock()
-	if cmd == nil {
+	if done == nil {
 		return
 	}
-	done := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(done)
-	}()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
