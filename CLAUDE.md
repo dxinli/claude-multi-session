@@ -7,10 +7,13 @@
 ### ticket、分支与 PR
 
 - 一个 ticket 对应一个 PR，分支为 `feat/<issue>-<英文短横线 slug>`。不直接在 `main` 上提交。
-- ticket 串行推进，按 issue 编号。后一个 ticket 从**上一个未合并 ticket 的分支**开分支，形成栈；PR 基线指向父分支（堆叠 PR），改基按栈底到栈顶处理。
-- 实现完成、测试通过后，**直接推送分支并开 PR**，无需再询问。PR 开成 Ready 状态，正文写 `Closes #<issue>`、依赖的父 PR、以及验证证据；失败的测试或跳过的步骤如实写出。
-- **绝不合并 PR**，也不启用自动合并。用户使用 **merge commit**；父 PR 合入后，子 PR 用普通 `git rebase main` 改基即可（merge commit 保留历史，不会产生重复 diff）。
-- issue 在合入 `main` 时关闭。PR 先合入父分支不关 issue；不手动提前关闭，不改成 `Refs`。#2、规则文档提交 `d503083` 是规则生效前的一次性例外。
+- 分支默认从 `main` 的当前提交开出，PR 基线为 `main`。开工顺序由 GitHub 依赖图决定，不按 issue 编号串行；没有未关闭阻塞者的 ticket 可以并行推进。
+- 只有 ticket 正文明确声明对另一个未合并 ticket 的**代码依赖**（必须在其新接口或新行为之上工作）时，才从那个 ticket 的分支开分支，形成一层堆叠；此时 PR 基线指向父分支，正文列出父 PR。依赖边或“下一个编号”本身不算代码依赖。
+- 并行 ticket 合并顺序不限。后合并的一方若与 `main` 冲突，用普通 `git rebase main` 改基并手工解决冲突；用户使用 **merge commit**，保留历史，不会产生重复 diff。堆叠 PR 的父 PR 合入后，同样 `git rebase main` 改基。
+- 实现完成、测试通过后，**直接推送分支并开 PR**，无需再询问。PR 开成 Ready 状态，正文写 `Closes #<issue>`、堆叠时的父 PR、以及验证证据；失败的测试或跳过的步骤如实写出。
+- **绝不合并 PR**，也不启用自动合并。
+- issue 在合入 `main` 时关闭。堆叠 PR 先合入父分支不关 issue；不手动提前关闭，不改成 `Refs`。#2、规则文档提交 `d503083` 是规则生效前的一次性例外。
+- 并行的 ticket 若都需要真实运行服务做手工验收，各自使用独立实例：不同端口、独立 `StateDir`、独立 tmux socket，避免两个管理器互相看见或收养对方的 Session。实例隔离参数（`-socket`、`-state-dir`）由 #8、#9 补齐；在此之前手工验收串行进行。
 
 ### commit 层次
 
