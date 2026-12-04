@@ -9,8 +9,8 @@
 - 一个 ticket 对应一个 PR，分支为 `feat/<issue>-<英文短横线 slug>`。不直接在 `main` 上提交。
 - ticket 串行推进，按 issue 编号。后一个 ticket 从**上一个未合并 ticket 的分支**开分支，形成栈；PR 基线指向父分支（堆叠 PR），改基按栈底到栈顶处理。
 - 实现完成、测试通过后，**直接推送分支并开 PR**，无需再询问。PR 开成 Ready 状态，正文写 `Closes #<issue>`、依赖的父 PR、以及验证证据；失败的测试或跳过的步骤如实写出。
-- **绝不合并 PR**，也不启用自动合并。用户使用 **squash merge**；父 PR 合入后，用 `git rebase --onto main <父分支> <子分支>` 改基，保证子 PR 的 diff 只含本 ticket。
-- issue 在合入 `main` 时关闭。PR 先合入父分支不关 issue；不手动提前关闭，不改成 `Refs`。#2 是规则生效前的一次性例外，保持已关闭。
+- **绝不合并 PR**，也不启用自动合并。用户使用 **merge commit**；父 PR 合入后，子 PR 用普通 `git rebase main` 改基即可（merge commit 保留历史，不会产生重复 diff）。
+- issue 在合入 `main` 时关闭。PR 先合入父分支不关 issue；不手动提前关闭，不改成 `Refs`。#2、规则文档提交 `d503083` 是规则生效前的一次性例外。
 
 ### commit 层次
 
