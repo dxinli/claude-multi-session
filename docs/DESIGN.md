@@ -177,10 +177,11 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 | POST | `/api/login` | `{"token":"..."}` → 设置 cookie |
 | GET | `/api/sessions` | Session info 列表 |
 | POST | `/api/sessions` | `{"name?","cwd"}` → Session |
-| PATCH | `/api/sessions/{id}` | `{"name"}` |
-| POST | `/api/sessions/{id}/restart` | `{"resume":true}` |
-| DELETE | `/api/sessions/{id}` | 关闭并移除 |
-| GET | `/api/claude` | `{"version","path"}` |
+| PATCH | `/api/sessions/{id}` | `{"name"}` → Session；名字为空或已被未退出的 Session 占用时 400，不存在 404 |
+| POST | `/api/sessions/{id}/restart` | `{"resume":true}`（#5 实现） |
+| DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用 |
+| GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
+| GET | `/api/claude` | `{"version","path"}`（#7 实现） |
 | POST | `/api/claude/update` | 执行 `claude update`，返回输出 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
@@ -210,7 +211,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 一个页面，普通 JS，无构建：
 
-- 左侧：**Session** 列表，显示名字、**Working Directory**、**Session State**、最后输出时间；操作：新建、重命名、重启、关闭。
+- 左侧：**Session** 列表，显示名字、**Working Directory**、**Session State**、最后输出时间；操作：新建、重命名、关闭（重启在 #5）。新建表单的 **Working Directory** 可从 `GET /api/roots` 的候选与已用 cwd 中选择，也可直接输入绝对路径。
+- 关闭当前会话时，页面断开 **Attach**、清空终端并回到空状态。
 - 右侧：填满窗口的 xterm.js 终端。
 - 顶栏：连接状态、claude 版本、更新、设置（字号、主题）。
 - 手机：列表收进抽屉；屏幕按键栏发送 Escape、Tab、方向键、Ctrl 及常用组合。
