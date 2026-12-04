@@ -368,3 +368,221 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 	}
 	t.Fatal("等待条件超时")
 }
+
+func decodeSession(t *testing.T, data []byte) session.Info {
+	t.Helper()
+	var info session.Info
+	if err := json.Unmarshal(data, &info); err != nil {
+		t.Fatalf("decode session %q: %v", data, err)
+	}
+	return info
+}
+
+func decodeList(t *testing.T, data []byte) []session.Info {
+	t.Helper()
+	var list []session.Info
+	if err := json.Unmarshal(data, &list); err != nil {
+		t.Fatalf("decode list %q: %v", data, err)
+	}
+	return list
+}
+
+// TestSessionListCreateRenameClose walks the multi-Session surface: two
+// Sessions exist at once, they are listed, one is renamed, one is closed, and
+// the closed name is free again.
+func TestSessionListCreateRenameClose(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	t.Cleanup(func() { env.mgr.Shutdown() })
+
+	a, err := env.mgr.Create(ctx, "alpha", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := env.mgr.Create(ctx, "beta", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), b.Meta().ID) })
+
+	resp, data := env.req(t, http.MethodGet, "/api/sessions", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list = %d (%s)", resp.StatusCode, data)
+	}
+	list := decodeList(t, data)
+	if len(list) != 2 {
+		t.Fatalf("list = %+v, want two Sessions", list)
+	}
+
+	// Rename alpha.
+	resp, data = env.req(t, http.MethodPatch, "/api/sessions/"+a.Meta().ID, `{"name":"alpha-renamed"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rename = %d (%s)", resp.StatusCode, data)
+	}
+	if got := decodeSession(t, data); got.Name != "alpha-renamed" {
+		t.Fatalf("renamed = %q", got.Name)
+	}
+
+	// Renaming to a live name is rejected.
+	resp, data = env.req(t, http.MethodPatch, "/api/sessions/"+a.Meta().ID, `{"name":"beta"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("rename to a live name = %d (%s), want 400", resp.StatusCode, data)
+	}
+
+	// A blank rename is rejected, and a missing Session is 404.
+	resp, _ = env.req(t, http.MethodPatch, "/api/sessions/"+a.Meta().ID, `{"name":"  "}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("blank rename = %d, want 400", resp.StatusCode)
+	}
+	resp, _ = env.req(t, http.MethodPatch, "/api/sessions/missing", `{"name":"x"}`)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("rename missing = %d, want 404", resp.StatusCode)
+	}
+
+	// Close beta, then the name is free again.
+	resp, data = env.req(t, http.MethodDelete, "/api/sessions/"+b.Meta().ID, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("close = %d (%s), want 204", resp.StatusCode, data)
+	}
+	_, data = env.req(t, http.MethodGet, "/api/sessions", "")
+	for _, s := range decodeList(t, data) {
+		if s.ID == b.Meta().ID {
+			t.Fatalf("closed Session still listed: %+v", s)
+		}
+	}
+	resp, data = env.req(t, http.MethodPost, "/api/sessions",
+		`{"name":"beta","cwd":`+quoteJSON(t.TempDir())+`}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create with a freed name = %d (%s)", resp.StatusCode, data)
+	}
+	reused := decodeSession(t, data)
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), reused.ID) })
+	if reused.Name != "beta" {
+		t.Fatalf("reused name = %q, want beta", reused.Name)
+	}
+
+	resp, _ = env.req(t, http.MethodDelete, "/api/sessions/missing", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("close missing = %d, want 404", resp.StatusCode)
+	}
+}
+
+// TestSessionListSurvivesRestart checks that the list read after a fresh
+// Manager over the same StateDir matches what was persisted before.
+func TestSessionListSurvivesRestart(t *testing.T) {
+	env := newTestEnv(t)
+	add, err := env.mgr.Create(context.Background(), "keeper", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), add.Meta().ID) })
+	_, beforeData := env.req(t, http.MethodGet, "/api/sessions", "")
+
+	env.mgr.Shutdown()
+	webFS, err := fs.Sub(web.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	reloaded, err := session.NewManager(session.Options{
+		Runner:      env.runner,
+		StateDir:    env.cfg.StateDir,
+		Logger:      logger,
+		PaneCommand: func(*session.Session) string { return "true" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(New(env.cfg, reloaded, webFS, logger).Handler())
+	t.Cleanup(ts.Close)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", env.cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	want := decodeList(t, beforeData)
+	got := decodeList(t, after)
+	if len(got) != len(want) {
+		t.Fatalf("list after restart = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].ID != want[i].ID || got[i].Name != want[i].Name || got[i].Cwd != want[i].Cwd {
+			t.Fatalf("entry %d after restart = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestRootsListsExistingDirectoriesOnly(t *testing.T) {
+	env := newTestEnv(t)
+	present := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "gone")
+	env.cfg.Roots = []string{present, missing}
+
+	resp, data := env.req(t, http.MethodGet, "/api/roots", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("roots = %d (%s)", resp.StatusCode, data)
+	}
+	var got rootsResponse
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Roots) != 1 || got.Roots[0] != present {
+		t.Fatalf("roots = %+v, want only %s", got.Roots, present)
+	}
+
+	// Roots are not a sandbox: a directory outside them is still accepted.
+	resp, data = env.req(t, http.MethodPost, "/api/sessions",
+		`{"name":"outside","cwd":`+quoteJSON(t.TempDir())+`}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create outside roots = %d (%s), want 201", resp.StatusCode, data)
+	}
+	created := decodeSession(t, data)
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), created.ID) })
+}
+
+func quoteJSON(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// TestClosedSessionAttachGetsExitFrame checks that an Attach on a Session that
+// is closed while connected receives the exit frame.
+func TestClosedSessionAttachGetsExitFrame(t *testing.T) {
+	env := newTestEnv(t)
+	sess, err := env.mgr.Create(context.Background(), "closing", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := env.dial(t, sess.Meta().ID)
+	input := base64.StdEncoding.EncodeToString([]byte("hello\r"))
+	if err := conn.Write(context.Background(), websocket.MessageText,
+		[]byte(`{"type":"input","data":"`+input+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, conn, "STUB ECHO hello")
+
+	if err := env.mgr.Close(context.Background(), sess.Meta().ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var msg serverMessage
+		if err := json.Unmarshal(data, &msg); err != nil {
+			continue
+		}
+		if msg.Type == "exit" {
+			return
+		}
+	}
+}

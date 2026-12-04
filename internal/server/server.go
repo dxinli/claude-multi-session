@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -42,6 +43,9 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
 	s.mux.Handle("GET /api/sessions", s.auth(http.HandlerFunc(s.handleListSessions)))
 	s.mux.Handle("POST /api/sessions", s.auth(http.HandlerFunc(s.handleCreateSession)))
+	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleRenameSession)))
+	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
+	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
 	s.mux.Handle("GET /api/ws", s.auth(http.HandlerFunc(s.handleWS)))
 	s.mux.Handle("GET /", noCache(http.FileServer(http.FS(web))))
 	return s
@@ -159,6 +163,64 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, sess.Info())
+}
+
+type renameSessionRequest struct {
+	Name string `json:"name"`
+}
+
+func (s *Server) handleRenameSession(w http.ResponseWriter, r *http.Request) {
+	var req renameSessionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.mgr.Rename(id, req.Name); err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	sess, ok := s.mgr.Get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sess.Info())
+}
+
+func (s *Server) handleCloseSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.mgr.Close(r.Context(), r.PathValue("id")); err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// rootsResponse lists the configured roots that still exist, as candidates for
+// the Working Directory picker. Any directory remains allowed; roots are only
+// a convenience (DESIGN §11).
+type rootsResponse struct {
+	Roots []string `json:"roots"`
+}
+
+func (s *Server) handleRoots(w http.ResponseWriter, r *http.Request) {
+	roots := make([]string, 0, len(s.cfg.Roots))
+	for _, root := range s.cfg.Roots {
+		if st, err := os.Stat(root); err == nil && st.IsDir() {
+			roots = append(roots, root)
+		}
+	}
+	writeJSON(w, http.StatusOK, rootsResponse{Roots: roots})
+}
+
+// writeManagerError maps Session errors to HTTP statuses: a missing Session is
+// 404, and every other manager error is a client mistake (400).
+func writeManagerError(w http.ResponseWriter, err error) {
+	if errors.Is(err, session.ErrNotFound) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
 }
 
 // noCache stops browsers from serving stale pages from the disk cache after an

@@ -88,12 +88,33 @@ input:focus { outline: none; border-color: var(--accent); }
 
 .session-list { list-style: none; margin: 0; padding: 0 8px; overflow-y: auto; flex: 1; }
 .session-item {
-  padding: 10px;
+  position: relative;
+  padding: 10px 64px 10px 10px;
   border-radius: 10px;
   cursor: pointer;
   margin-bottom: 4px;
   border: 1px solid transparent;
 }
+.session-item .actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.session-item:hover .actions,
+.session-item.active .actions { opacity: 1; }
+.mini {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.mini.danger:hover { border-color: var(--danger); color: var(--danger); }
+.list-error { margin: 0; padding: 0 12px 8px; }
+.list-error:empty { display: none; }
 .session-item:hover { background: var(--panel-2); }
 .session-item.active { background: var(--panel-2); border-color: var(--accent); }
 .session-item .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
@@ -136,6 +157,7 @@ input:focus { outline: none; border-color: var(--accent); }
 /* Phone */
 @media (max-width: 720px) {
   button.icon { display: block; }
+  .session-item .actions { opacity: 1; }
   .sidebar {
     position: fixed;
     top: 0;

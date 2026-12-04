@@ -25,13 +25,15 @@
       </header>
       <form id="new-form" class="new-form hidden">
         <input id="new-name" type="text" placeholder="会话名（可选）">
-        <input id="new-cwd" type="text" placeholder="工作目录（必填，绝对路径）" required>
+        <input id="new-cwd" type="text" placeholder="工作目录（必填，绝对路径）" list="new-cwd-list" required>
+        <datalist id="new-cwd-list"></datalist>
         <div class="row">
           <button type="submit" class="primary">创建</button>
           <button type="button" id="btn-cancel-new">取消</button>
         </div>
         <p id="new-error" class="error"></p>
       </form>
+      <p id="session-error" class="error list-error"></p>
       <ul id="session-list" class="session-list"></ul>
       <footer class="sidebar-foot">
         <span id="conn" class="conn">未连接</span>

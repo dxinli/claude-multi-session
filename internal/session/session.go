@@ -68,7 +68,10 @@ type Session struct {
 	meta   Meta
 	exited bool
 	closed bool
-	last   time.Time
+	// monitorStopped makes the monitor quit without marking the Session exited;
+	// it is set by Close, which removes the Session entirely.
+	monitorStopped bool
+	last           time.Time
 
 	ring   *Ring
 	subs   map[*Subscriber]struct{}
@@ -102,6 +105,20 @@ func (s *Session) Meta() Meta {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.meta
+}
+
+// setName changes the Session Name.
+func (s *Session) setName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.meta.Name = name
+}
+
+// hasExited reports whether the Session has exited.
+func (s *Session) hasExited() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.exited
 }
 
 // Info returns the current Session view.

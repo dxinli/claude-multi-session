@@ -17,13 +17,16 @@
   const newForm = el('new-form');
   const newName = el('new-name');
   const newCwd = el('new-cwd');
+  const newCwdList = el('new-cwd-list');
   const newError = el('new-error');
+  const sessionError = el('session-error');
   const sidebar = el('sidebar');
 
   let term = null;
   let fitAddon = null;
   let socket = null;
   let sessions = [];
+  let roots = [];
   let currentId = null;
   let inReplay = false;
   let lastCols = 0;
@@ -117,7 +120,11 @@
 
   async function boot() {
     try {
-      const list = await api('/api/sessions');
+      const [list, rootInfo] = await Promise.all([
+        api('/api/sessions'),
+        api('/api/roots').catch(() => ({ roots: [] }))
+      ]);
+      roots = (rootInfo && rootInfo.roots) || [];
       showApp();
       renderSessions(list);
       startPolling();
@@ -130,8 +137,23 @@
 
   // ---------- sessions ----------
 
+  // updateCwdOptions offers the configured roots and the cwds already in use as
+  // datalist candidates. Typing any other absolute path stays allowed.
+  function updateCwdOptions() {
+    const seen = new Set();
+    newCwdList.textContent = '';
+    for (const dir of roots.concat(sessions.map((s) => s.cwd))) {
+      if (!dir || seen.has(dir)) continue;
+      seen.add(dir);
+      const option = document.createElement('option');
+      option.value = dir;
+      newCwdList.appendChild(option);
+    }
+  }
+
   function renderSessions(list) {
     sessions = list || [];
+    updateCwdOptions();
     listEl.textContent = '';
     if (!sessions.length) {
       const li = document.createElement('li');
@@ -149,9 +171,59 @@
         '<div class="cwd">' + escapeHtml(s.cwd) + '</div>' +
         '<div class="meta">' + stateLabel(s.state) +
         (relativeTime(s.lastOutputAt) ? ' · ' + relativeTime(s.lastOutputAt) : '') +
+        '</div>' +
+        '<div class="actions">' +
+        '<button type="button" class="mini rename" title="重命名">✎</button>' +
+        '<button type="button" class="mini danger close" title="关闭">✕</button>' +
         '</div>';
       li.addEventListener('click', () => selectSession(s));
+      li.querySelector('.rename').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        renameSession(s);
+      });
+      li.querySelector('.close').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeSession(s);
+      });
       listEl.appendChild(li);
+    }
+  }
+
+  async function renameSession(s) {
+    sessionError.textContent = '';
+    const name = window.prompt('新的会话名（留空取消）', s.name);
+    if (name === null) return;
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === s.name) return;
+    try {
+      const updated = await api('/api/sessions/' + encodeURIComponent(s.id), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: trimmed })
+      });
+      if (s.id === currentId) updateHeader(updated);
+      await refreshSessions();
+    } catch (err) {
+      sessionError.textContent = err.message;
+    }
+  }
+
+  async function closeSession(s) {
+    sessionError.textContent = '';
+    if (!window.confirm('关闭会话 “' + s.name + '”？其中的 tmux 会话会被终止。')) return;
+    try {
+      await api('/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE' });
+      if (s.id === currentId) {
+        currentId = null;
+        disconnect();
+        if (term) term.reset();
+        emptyEl.classList.remove('hidden');
+        badgeEl.classList.add('hidden');
+        titleEl.textContent = '选择或新建一个会话';
+      }
+      await refreshSessions();
+    } catch (err) {
+      sessionError.textContent = err.message;
     }
   }
 
