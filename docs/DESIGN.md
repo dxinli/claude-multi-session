@@ -104,7 +104,8 @@ window-size latest
 | 附着 | `tmux -L cms attach-session -t cms_<id>`（在 `pty.StartWithSize` 下） |
 | 管道 | `tmux -L cms pipe-pane -t cms_<id> -o 'exec cat > <fifo>'` |
 | 取消管道 | `tmux -L cms pipe-pane -t cms_<id>` |
-| 是否死亡 | `tmux -L cms display-message -t cms_<id> -p '#{pane_dead}:#{pane_dead_status}'` |
+| 是否死亡 | `tmux -L cms display-message -t cms_<id> -p '#{window_width} #{window_height} #{pane_dead} #{pane_dead_status} #{pane_current_path}'` |
+| 列表 | 先用 `tmux -L cms list-sessions -F '#{session_name}'` 取名字，再对每个会话执行上一行的命令 |
 | 截图 | `tmux -L cms capture-pane -t cms_<id> -p -e` |
 | 杀死 | `tmux -L cms kill-session -t cms_<id>` |
 | 当前目录 | `tmux -L cms display-message -t cms_<id> -p '#{pane_current_path}'` |
@@ -137,8 +138,11 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 服务启动时，对每个已持久化的 **Session**：
 
 - tmux 会话存活 → 按上述重连，然后用 `capture-pane -p -e` 填充环形缓冲区，使 **Replay** 即使旧缓冲区已丢失也有内容；
-- tmux 会话已死或不存在 → 标为 `exited`，保留元数据；
-- 名为 `cms_*` 但没有元数据的 tmux 会话 → 收养：读取 `pane_current_path`，用目录名生成名字，创建元数据。
+- tmux 会话已死或不存在 → 标为 `exited`，保留元数据；已死的 pane 记录其退出码并杀掉遗留的 tmux 会话（`remain-on-exit` 会留下墓碑）；
+- 名为 `cms_*` 但没有元数据的 tmux 会话 → 收养：读取 `pane_current_path`，用目录名生成名字（冲突时加后缀），创建元数据并记下原 tmux 名（`tmuxName`），再按上一行重连并回填 **Replay**；
+- 最后按 §4 的 7 天规则清扫。
+
+tmux server 无法查询时（例如 tmux 未安装），对账报错但不改动任何状态：否则一次瞬时失败会把仍在运行的 **Session** 全部标成退出。收养的 **Session** 没有 **Claude Session ID**（pane 里的进程不是本服务启的），所以“重启”无法恢复对话，“新对话”可以：`Restart` 拒绝 resume（`ErrNoConversation`，HTTP 400），页面隐藏收养会话的“重启”按钮。收养重连失败时保留对方的 tmux 会话，只把 **Session** 标为 `exited`。
 
 ## 7. WebSocket 协议
 
@@ -185,7 +189,7 @@ unset PATH; exec "$SHELL" -lic 'cd <cwd> && exec <claude> --session-id <ClaudeSe
 | POST | `/api/claude/update` | 执行 `claude update`：成功 `{"output","version"}`，失败 500 带 `output` 与 `error`，并发 409 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
-Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`。
+Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`adopted?`（`true` 表示收养会话）。
 
 ## 9. 配置与状态
 
