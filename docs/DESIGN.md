@@ -280,3 +280,11 @@ xterm.js 放在 `web/vendor/xterm/` 下并内嵌。具体分发形态（UMD 脚�
 - 手机按键栏的确切按键集合。
 - 是否允许任意绝对 **Working Directory**，还是仅限配置的 roots；目前两者都允许，roots 仅作选择器默认值。
 - 环形缓冲区大小：每个 **Session** 1 MiB；会话很多时再评估。
+
+## 18. 页面外观模型
+
+浏览器页面分三层：
+
+- **Terminal Size** 是 tmux 与 pane 的网格大小，只由 **Attach PTY** 的尺寸决定。
+- 浏览器的字体大小与深/浅主题只改变 xterm.js 怎样绘制与换行，不改变 **Terminal Size**，所以手机上放大字号不会让其他 **Attach** 看到的网格跟着变化。
+- 这两项设置存在浏览器 `localStorage`，按设备保留：手机用的字号不必传回桌面。
