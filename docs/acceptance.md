@@ -32,7 +32,7 @@ KillMode=process
 
 之后 `systemctl --user restart` 会话保持 `running`，页面重新 Attach 后 Replay 仍是重启前的画面（见第 5 项）。
 
-**主机重启后的可用性：未执行。** 在本会话内重启 WSL 会结束当前会话；需要另行重启后确认 `systemctl --user is-active claude-multi-session` 为 `active`（unit 已 enable 且 linger 已开）。
+**主机重启后的可用性：未执行。** 在本会话内重启 WSL 会结束当前会话；用户选择稍后自行重启并验证：重启后确认 `systemctl --user is-active claude-multi-session` 为 `active`（unit 已 enable 且 linger 已开），页面可打开。
 
 ### 2. Windows 浏览器经 Tailscale Serve 创建 Session
 
@@ -47,12 +47,12 @@ tailscale serve --bg http://127.0.0.1:4297
 用 Windows Chrome (158.0.8127.89) 打开该地址（浏览器需绕过系统代理访问 `100.64.0.0/10`；验收时以 `--no-proxy-server` 启动）：
 
 - 输入 token 后进入页面；`location.origin` = `https://sakura.tailae9a40.ts.net`，`window.isSecureContext` = true。
-- 新建会话 `cms-t9`（工作目录本仓库），终端显示 `Claude Code v2.1.337` 头部，状态 `running`；后续第 3、5 项都在这个会话里做。
+- 新建会话 `cms-t9-win`（工作目录本仓库），终端显示 `Claude Code v2.1.337` 头部，状态 `running`（之后已关闭该会话）。
 - 在 TUI 输入 `/shi`，补全列表同时出现 `/ship` 与 `/steward`。
 
 ### 3. 手工启动 `/ship`
 
-在同一个会话（`cms-t9`，工作目录本仓库）里，从 Windows Chrome 打开 `https://sakura.tailae9a40.ts.net/` 并附加到该会话，输入 `/ship` 并回车。TUI 显示 `Mustering…`，随后自行 `git fetch origin main`、比较分支差异、提交并推送：
+在 `cms-t9` 会话（工作目录本仓库；此前已创建、一直在运行，不是第 2 项新建的那个）里，从 Windows Chrome 打开 `https://sakura.tailae9a40.ts.net/` 并附加到该会话，输入 `/ship` 并回车。TUI 显示 `Mustering…`，随后自行 `git fetch origin main`、比较分支差异、提交并推送：
 
 ```text
 /ship pushed feat/9-autostart-acceptance to dxinli/claude-multi-session and opened pull request #19 as you,
@@ -65,18 +65,18 @@ ready for review: https://github.com/dxinli/claude-multi-session/pull/19
 
 ### 4. 手机浏览器
 
-- 真机：`meizu-21` 在 tailnet 中在线，地址同为 `https://sakura.tailae9a40.ts.net/`。**真机未验收，尚无结果。**
+- 真机（`meizu-21`，在 tailnet 中在线）：用户在该手机上用浏览器打开 `https://sakura.tailae9a40.ts.net/`，打开 `cms-t9`，能读取终端输出、输入文字并使用按键栏（Esc、Tab、方向键、Ctrl）。结果由用户操作确认，未截图存档。
 - 替代检查（本机 Chromium，390×780，触摸视口）：会话可读（终端显示 Claude Code 画面）、可输入、按键栏可用，发送 Tab 与字符成功；窄屏下 ☰ 抽屉正常打开与收起。这不等于真机验收。
 
 ### 5. 页面刷新与服务重启后会话仍在
 
-在 `cms-t9` 里输入 `hi t9 marker` 并回车，然后：
+在 `cms-t9` 里输入 `/hi t9 marker` 并回车，然后：
 
 ```sh
 systemctl --user restart claude-multi-session
 ```
 
-观察：页面刷新后列表仍显示 `cms-t9`，状态 `运行中`；重新 Attach 后 Replay 保留重启前的 `hi t9 marker`。`tmux -L cms list-sessions` 输出里仍有该会话（名字形如 `cms_<uuid>`）。
+观察：页面刷新后列表仍显示 `cms-t9`，状态 `运行中`；重新 Attach 后 Replay 保留重启前的 `/hi t9 marker`。`tmux -L cms list-sessions` 输出里仍有该会话（名字形如 `cms_<uuid>`）。
 
 ### 6. Windows 侧端口冲突提示
 
