@@ -30,6 +30,8 @@ After=network.target
 ExecStart=%h/.local/bin/claude-multi-session
 Restart=on-failure
 RestartSec=3
+# tmux 会话必须比服务活得久；默认的 control-group 会连同 tmux server 一起杀掉。
+KillMode=process
 
 [Install]
 WantedBy=default.target
@@ -41,13 +43,24 @@ systemctl --user enable --now claude-multi-session
 loginctl enable-linger "$USER"
 ```
 
-`linger` 让 user unit 在开机时启动，无需交互式登录。
+`linger` 让 user unit 在开机时启动，无需交互式登录。`KillMode=process` 只向服务主进程发信号：`systemctl --user restart` 之后 tmux 会话仍在，新进程启动时经对账重新接入（`docs/DESIGN.md` §6）。没有它，systemd 会把服务 cgroup 里的 tmux server 一并终止，重启后所有会话都变成 `exited`。
 
 ## Tailscale
 
-服务监听 `0.0.0.0:<port>`。同一 tailnet 中的 Windows 浏览器或手机通过 `http://<WSL IP 或主机名>:<port>` 访问。MVP 不做 TLS；Tailscale 负责传输加密。
+服务监听 `0.0.0.0:<port>`。Windows 上的浏览器用 `http://127.0.0.1:<port>`；同一 tailnet 的其他设备（手机等）通过 Tailscale Serve 转发到 Windows 的 loopback（见下）。MVP 不做 TLS；Tailscale Serve 提供 HTTPS 与传输加密。
 
-如果 Windows 侧报告端口被占用而 WSL 侧显示空闲，这是 WSL 镜像网络的端口保留；换一个端口或清除该保留。启动错误会打印两边的检查命令。
+### WSL 镜像网络下的端口
+
+`/etc/wsl.conf` 的 `[network]` 使用 WSL 镜像网络时，Windows 与 WSL 共享 loopback 与端口空间：WSL 里监听 `0.0.0.0:<port>` 后，Windows 的 `127.0.0.1:<port>` 直接可用；但其他设备不能直接连 Windows 的 tailnet IP 上的这个端口（Tailscale 接口不镜像进 WSL）。在 Windows 上用 Serve 转发：
+
+```powershell
+tailscale serve --bg http://127.0.0.1:<port>   # 生成 https://<节点>.<tailnet>.ts.net/
+tailscale serve reset                          # 撤销转发
+```
+
+注意 Windows 的系统代理（例如 `127.0.0.1:7890`）默认不绕过 `100.64.0.0/10`，浏览器会经代理连 tailnet 地址而失败；把 tailnet 网段加入代理绕过列表，或使用直连。
+
+如果 Windows 侧报告端口被占用而 WSL 侧显示空闲，这是 WSL 镜像网络的端口保留（或 Windows 侧进程占用）；换一个端口或清除该保留。启动错误会打印两边的检查命令。
 
 ## Claude CLI
 
