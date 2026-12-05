@@ -52,7 +52,14 @@ tailscale serve --bg http://127.0.0.1:4297
 
 ### 3. 手工启动 `/ship`
 
-（结果见本节下方补充。）
+在同一个会话（`cms-t9`，工作目录本仓库）里，从 Windows Chrome 经 `https://sakura.tailae9a40.ts.net/` 输入 `/ship` 并回车。TUI 显示 `Mustering…`，随后自行 `git fetch origin main`、比较分支差异、提交并推送：
+
+```text
+/ship pushed feat/9-autostart-acceptance to dxinli/claude-multi-session and opened pull request #19 as you,
+ready for review: https://github.com/dxinli/claude-multi-session/pull/19
+```
+
+`gh pr view 19` 确认 PR 为 `OPEN`、非 draft，基线 `main`，含两个 `docs:` commit。`/ship` 之后提示本会话的 `/code-review` 是项目内的同名 skill，无法在此会话内监视 PR，建议用 `/steward`；这不影响“`/ship` 启动成功”这一项。
 
 ### 4. 手机浏览器
 
