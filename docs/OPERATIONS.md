@@ -43,7 +43,7 @@ systemctl --user enable --now claude-multi-session
 loginctl enable-linger "$USER"
 ```
 
-`linger` 让 user unit 在开机时启动，无需交互式登录。`KillMode=process` 只向服务主进程发信号：`systemctl --user restart` 之后 tmux 会话仍在，新进程启动时经对账重新接入（`docs/DESIGN.md` §6）。没有它，systemd 会把服务 cgroup 里的 tmux server 一并终止，重启后所有会话都变成 `exited`。
+`linger` 让 user unit 在开机时启动，无需交互式登录。`KillMode=process` 只向服务主进程发信号，留在服务 cgroup 里的 tmux server 继续运行；`systemctl --user restart` 之后新进程启动时经对账重新接入（`docs/DESIGN.md` §6）。没有它，systemd 会把服务 cgroup 一并终止，重启后所有会话都变成 `exited`。
 
 ## Tailscale
 
@@ -58,7 +58,7 @@ tailscale serve --bg http://127.0.0.1:<port>   # 生成 https://<节点>.<tailne
 tailscale serve reset                          # 撤销转发
 ```
 
-注意 Windows 的系统代理（例如 `127.0.0.1:7890`）默认不绕过 `100.64.0.0/10`，浏览器会经代理连 tailnet 地址而失败；把 tailnet 网段加入代理绕过列表，或使用直连。
+注意 Windows 的系统代理（常见为 `127.0.0.1:<port>`）默认不绕过 `100.64.0.0/10`，浏览器会经代理连 tailnet 地址而失败；把 tailnet 网段加入代理绕过列表，或使用直连。
 
 如果 Windows 侧报告端口被占用而 WSL 侧显示空闲，这是 WSL 镜像网络的端口保留（或 Windows 侧进程占用）；换一个端口或清除该保留。启动错误会打印两边的检查命令。
 
@@ -85,12 +85,12 @@ claude update
 
 ## 验收真实 TUI
 
-自动化测试用桩程序代替 `claude`；真实 TUI 按下面步骤手工验收。
+自动化测试用桩程序代替 `claude`；真实 TUI 按下面步骤手工验收，验收结果记录在 `docs/acceptance.md`。
 
 1. 打开页面并登录，新建一个 **Session**，工作目录选一个项目根目录。
 2. 终端出现 `Claude Code v<版本>` 头部、输入框和状态行；颜色、光标正常；窗口焦点在页面上时顶部没有 `tmux focus-events off` 警告。
 3. 输入 `/shi`，补全列表应出现 `/ship` 与 `/steward (ship:steward)`。
-4. 按 Escape 关闭补全列表，**不要按回车**：执行 `/ship`、`/steward` 会产生提交、推送和长时间监视等副作用。
+4. 按 Escape 关闭补全列表，**不要按回车**：执行 `/ship`、`/steward` 会产生提交、推送和长时间监视等副作用。#9 因 issue 验收标准要求“手工启动 `/ship` 成功”，实际执行过一次（见 `docs/acceptance.md` §3，规则冲突已在其中记录）；其余验收仍按本条执行。
 5. 调整浏览器窗口大小，pane 尺寸跟随；刷新页面后 **Replay** 仍显示 TUI。
 6. 在 TUI 里输入 `/exit` 退出 `claude`。列表应显示“已退出 · 退出码 N”，终端保留最后画面。
 7. 点“重启”：TUI 回来，claude 通过 `--resume` 接着原对话。再退出，点“新对话”并确认：从空对话开始。

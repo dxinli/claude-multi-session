@@ -246,7 +246,7 @@ xterm.js 放在 `web/vendor/xterm/` 下并内嵌。具体分发形态（UMD 脚�
 
 ## 13. 服务运维
 
-- systemd user unit，`Restart=on-failure`，`WantedBy=default.target`，`KillMode=process`：服务停止时只结束主进程，tmux server 留在自己的 cgroup 里继续运行，重启后经启动对账接入。
+- systemd user unit，`Restart=on-failure`，`WantedBy=default.target`，`KillMode=process`：服务停止时只结束主进程，留在服务 cgroup 里的 tmux server 继续运行（systemd 启动时把它记为 left-over process），重启后经启动对账接入（§6）。
 - `loginctl enable-linger sakura`，使服务无需交互式登录即可启动。
 - 优雅关闭：停止接受连接、关闭 WebSocket、解除 **Attach PTY**，保留 tmux 会话运行。
 - 结构化日志写到 stderr（systemd journal）：session id、tmux 名、状态迁移、错误。
@@ -271,7 +271,7 @@ xterm.js 放在 `web/vendor/xterm/` 下并内嵌。具体分发形态（UMD 脚�
 - 测试启动真实服务，使用测试 socket 上的真实 tmux，并用桩程序代替 `claude`；通过页面使用的同一 API 驱动新建、列表、Attach、Replay、输入、调整尺寸、退出与重启。桩程序只经 `PaneCommand` 注入，生产路径始终是真实 `claude`。
 - 纯单元测试：Session 命名与后缀规则、**Replay** 在转义序列边界处的裁剪、pane 命令的 shell 引号与参数形状（用 `sh -c` 实跑，假 claude 打印 argv；不启动真实 claude）。
 - 测试断言边界上可观察的行为，不测内部 goroutine 结构、字段名或私有辅助函数；行为坏掉时测试必须失败。
-- 任何测试都不启动真实 `claude` 或模型；真实 TUI、`/ship` 补全、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖（步骤见 `docs/OPERATIONS.md`）。
+- 任何测试都不启动真实 `claude` 或模型；真实 TUI、`/ship` 补全、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖（步骤见 `docs/OPERATIONS.md`，记录见 `docs/acceptance.md`）。
 - 交付前 `go test ./...` 必须通过。
 
 ## 16. 实现切片（tickets）
