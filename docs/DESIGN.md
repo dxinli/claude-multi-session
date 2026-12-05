@@ -246,7 +246,7 @@ xterm.js 放在 `web/vendor/xterm/` 下并内嵌。具体分发形态（UMD 脚�
 
 ## 13. 服务运维
 
-- systemd user unit，`Restart=on-failure`，`WantedBy=default.target`。
+- systemd user unit，`Restart=on-failure`，`WantedBy=default.target`，`KillMode=process`：服务停止时只结束主进程，tmux server 留在自己的 cgroup 里继续运行，重启后经启动对账接入。
 - `loginctl enable-linger sakura`，使服务无需交互式登录即可启动。
 - 优雅关闭：停止接受连接、关闭 WebSocket、解除 **Attach PTY**，保留 tmux 会话运行。
 - 结构化日志写到 stderr（systemd journal）：session id、tmux 名、状态迁移、错误。
