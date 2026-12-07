@@ -9,20 +9,26 @@
   const tokenInput = el('token');
   const loginError = el('login-error');
   const listEl = el('session-list');
+  const cardListEl = el('card-list');
+  const dashCountEl = el('dash-count');
   const titleEl = el('title');
   const badgeEl = el('badge');
   const connEl = el('conn');
-  const emptyEl = el('empty');
   const termEl = el('terminal');
+  const dashboardEl = el('dashboard');
   const newForm = el('new-form');
   const newName = el('new-name');
   const newCwd = el('new-cwd');
   const newCwdList = el('new-cwd-list');
+  const cwdHints = el('cwd-hints');
   const newError = el('new-error');
   const sessionError = el('session-error');
   const sidebar = el('sidebar');
+  const backBtn = el('btn-back');
+  const menuBtn = el('btn-menu');
+  const newBtn = el('btn-new');
   const versionEl = el('claude-version');
-  const updateBtn = el('btn-update');
+  const versionSideEl = el('claude-version-side');
   const claudePanel = el('claude-panel');
   const claudePanelTitle = el('claude-panel-title');
   const claudeStatus = el('claude-status');
@@ -30,6 +36,9 @@
   const scrim = el('scrim');
   const settingsEl = el('settings');
   const settingsBtn = el('btn-settings');
+  const menuPop = el('menu-pop');
+  const menuUpdate = el('menu-update');
+  const menuAppearance = el('menu-appearance');
   const settingsBackdrop = el('settings-backdrop');
   const fontSizeEl = el('font-size');
   const cursorBlinkEl = el('cursor-blink');
@@ -168,20 +177,19 @@
 
   // ---------- claude version and update ----------
 
-  // showClaudeVersion puts what `claude --version` reports in the top bar. A
-  // failed lookup still ends with a label and the reason as a tooltip, so the
-  // bar never stays on the placeholder.
+  // showClaudeVersion puts what `claude --version` reports in the top bar and
+  // the sidebar. A failed lookup still ends with a label and the reason as a
+  // tooltip, so the bar never stays on the placeholder.
   function showClaudeVersion(info) {
-    if (info && info.version) {
-      if (info.path !== undefined) claudePath = info.path || '';
-      versionEl.textContent = 'claude v' + info.version;
-      versionEl.classList.remove('unknown');
-      versionEl.title = claudePath;
-    } else {
-      versionEl.textContent = 'claude 版本未知';
-      versionEl.classList.add('unknown');
-      versionEl.title = (info && info.error) || '';
-    }
+    const label = info && info.version ? 'claude v' + info.version : 'claude 版本未知';
+    versionEl.textContent = label;
+    versionSideEl.textContent = label;
+    const unknown = !(info && info.version);
+    versionEl.classList.toggle('unknown', unknown);
+    versionSideEl.classList.toggle('unknown', unknown);
+    if (info && info.path !== undefined) claudePath = info.path || '';
+    versionEl.title = claudePath;
+    versionSideEl.title = unknown ? ((info && info.error) || '') : claudePath;
   }
 
   function showClaudePanel(title, status, output) {
@@ -201,12 +209,12 @@
     }
   }
 
-  // runUpdate executes `claude update` and shows its output. The button is
+  // runUpdate executes `claude update` and shows its output. The menu item is
   // re-enabled in `finally`, and failures display the CLI output and the error
   // instead of leaving the user waiting.
   async function runUpdate() {
-    updateBtn.disabled = true;
-    updateBtn.textContent = '更新中…';
+    menuUpdate.disabled = true;
+    menuUpdate.textContent = '更新中…';
     try {
       const result = await api('/api/claude/update', { method: 'POST' });
       const version = (result && result.version) || '';
@@ -225,17 +233,20 @@
       if (running) status += '\n运行中的会话仍在用旧版本，未受影响。';
       showClaudePanel('claude update 失败', status, body.output || '（没有输出）');
     } finally {
-      updateBtn.disabled = false;
-      updateBtn.textContent = '更新';
+      menuUpdate.disabled = false;
+      menuUpdate.textContent = '更新';
     }
   }
 
-  updateBtn.addEventListener('click', runUpdate);
+  menuUpdate.addEventListener('click', () => {
+    closeMenu();
+    runUpdate();
+  });
 
   // ---------- sessions ----------
 
-  // updateCwdOptions offers the configured roots and the cwds already in use as
-  // datalist candidates. Typing any other absolute path stays allowed.
+  // updateCwdOptions offers the configured roots and the cwds already in use
+  // as datalist candidates. Typing any other absolute path stays allowed.
   function updateCwdOptions() {
     const seen = new Set();
     newCwdList.textContent = '';
@@ -246,30 +257,54 @@
       option.value = dir;
       newCwdList.appendChild(option);
     }
+    // Quick chips in the form: the configured roots, one tap each.
+    const used = new Set();
+    cwdHints.textContent = '';
+    for (const dir of roots) {
+      if (used.has(dir)) continue;
+      used.add(dir);
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cwd-chip';
+      chip.textContent = dir;
+      chip.title = dir;
+      chip.addEventListener('click', () => { newCwd.value = dir; newCwd.focus(); });
+      cwdHints.appendChild(chip);
+    }
   }
 
+  // renderSessions fills both the sidebar rows and the dashboard cards from the
+  // same list; both views stay in sync through polling.
   function renderSessions(list) {
     sessions = list || [];
     updateCwdOptions();
+    renderRows();
+    renderCards();
+    renderDashCount();
+  }
+
+  function renderDashCount() {
+    const n = sessions.length;
+    dashCountEl.textContent = n === 0
+      ? '还没有会话'
+      : (n + ' 个会话' + (sessions.filter((s) => s.state === 'exited').length
+        ? '，' + sessions.filter((s) => s.state === 'exited').length + ' 个已退出' : ''));
+  }
+
+  // ---------- sidebar rows ----------
+
+  function renderRows() {
     listEl.textContent = '';
-    if (!sessions.length) {
-      const li = document.createElement('li');
-      li.className = 'empty-item';
-      li.textContent = '还没有会话';
-      listEl.appendChild(li);
-      return;
-    }
     for (const s of sessions) {
       const li = document.createElement('li');
       li.className = 'session-item' + (s.id === currentId ? ' active' : '');
-      const exited = s.state === 'exited';
       li.innerHTML =
         '<div class="name"><span class="dot ' + escapeHtml(s.state) + '"></span>' +
         '<span>' + escapeHtml(s.name) + '</span></div>' +
         '<div class="cwd">' + escapeHtml(s.cwd) + '</div>' +
         '<div class="meta">' + escapeHtml(metaLabel(s)) + '</div>' +
         // An exited Session offers restart; a running one only rename and close.
-        (exited
+        (s.state === 'exited'
           ? '<div class="restart-row">' +
             (s.adopted ? '' : '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>') +
             '<button type="button" class="mini fresh" title="重启，从空对话开始">新对话</button>' +
@@ -280,26 +315,74 @@
         '<button type="button" class="mini danger close" title="关闭">✕</button>' +
         '</div>';
       li.addEventListener('click', () => selectSession(s));
-      if (exited && !s.adopted) {
-        li.querySelector('.resume').addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          restartSession(s, true);
-        });
-        li.querySelector('.fresh').addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          restartSession(s);
-        });
-      }
-      li.querySelector('.rename').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        renameSession(s);
-      });
-      li.querySelector('.close').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        closeSession(s);
-      });
+      bindSessionActions(li, s, '.resume', () => restartSession(s, true));
+      bindSessionActions(li, s, '.fresh', () => restartSession(s));
+      bindSessionActions(li, s, '.rename', () => renameSession(s));
+      bindSessionActions(li, s, '.close', () => closeSession(s));
       listEl.appendChild(li);
     }
+  }
+
+  function bindSessionActions(li, s, selector, handler) {
+    const btn = li.querySelector(selector);
+    if (!btn) return;
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      handler();
+    });
+  }
+
+  // ---------- dashboard cards ----------
+
+  function renderCards() {
+    cardListEl.textContent = '';
+    if (!sessions.length) {
+      const li = document.createElement('li');
+      li.className = 'empty-item';
+      li.innerHTML =
+        '<div class="big"><div>还没有会话</div>' +
+        '<div>在上面点击「新建会话」，为任意目录创建一个 claude 对话。</div></div>';
+      cardListEl.appendChild(li);
+      return;
+    }
+    for (const s of sessions) {
+      const li = document.createElement('li');
+      li.className = 'session-card' + (s.id === currentId ? ' active' : '');
+      li.innerHTML =
+        '<div class="card-top">' +
+        '<div class="dot ' + escapeHtml(s.state) + '"></div>' +
+        '<div class="card-name">' + escapeHtml(s.name) + '</div>' +
+        '<div class="card-state ' + escapeHtml(s.state) + '">' +
+        stateLabel(s.state) + '</div>' +
+        '</div>' +
+        '<div class="card-cwd">' + escapeHtml(s.cwd) + '</div>' +
+        '<div class="card-meta">' + escapeHtml(metaLabel(s)) + '</div>' +
+        '<div class="card-actions">' +
+        // An Adopted Session has no conversation to resume, so it only offers
+        // 新对话, the same rule the sidebar rows use.
+        (s.state === 'exited'
+          ? (s.adopted ? '' : '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>') +
+            '<button type="button" class="mini fresh" title="重启，从空对话开始">新对话</button>'
+          : '') +
+        '<button type="button" class="mini rename" title="重命名">✎</button>' +
+        '<button type="button" class="mini danger close" title="关闭">✕</button>' +
+        '</div>';
+      li.addEventListener('click', () => selectSession(s));
+      bindCardAction(li, s, '.resume', () => restartSession(s, true));
+      bindCardAction(li, s, '.fresh', () => restartSession(s));
+      bindCardAction(li, s, '.rename', () => renameSession(s));
+      bindCardAction(li, s, '.close', () => closeSession(s));
+      cardListEl.appendChild(li);
+    }
+  }
+
+  function bindCardAction(card, s, selector, handler) {
+    const btn = card.querySelector(selector);
+    if (!btn) return;
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      handler();
+    });
   }
 
   async function renameSession(s) {
@@ -334,8 +417,7 @@
       });
       await refreshSessions();
       const current = sessions.find((x) => x.id === s.id);
-      if (current) selectSession(current);
-    } catch (err) {
+      if (current && currentId === s.id) showTerminal(current);    } catch (err) {
       sessionError.textContent = err.message;
     }
   }
@@ -349,10 +431,7 @@
         currentId = null;
         disconnect();
         if (term) term.reset();
-        emptyEl.classList.remove('hidden');
-        badgeEl.classList.add('hidden');
-        titleEl.textContent = '选择或新建一个会话';
-        setKeybarEnabled(false);
+        showDashboard();
       }
       await refreshSessions();
     } catch (err) {
@@ -393,33 +472,64 @@
     badgeEl.textContent = metaLabel(s);
   }
 
-  function selectSession(s) {
+  // ---------- views ----------
+
+  // showDashboard is the landing view: cards instead of the terminal. Closing a
+  // session or coming back from one lands here.
+  function showDashboard() {
+    dashboardEl.classList.remove('hidden');
+    termEl.classList.add('hidden');
+    keybar.classList.remove('enabled');
+    backBtn.classList.add('hidden');
+    menuBtn.classList.add('hidden');
+    setCtrlLatch(false);
+    titleEl.textContent = '会话列表';
+    badgeEl.classList.add('hidden');
+    renderCards();
+    renderRows();
+  }
+
+  // showTerminal opens the terminal on a Session. The dashboard swaps away; the
+  // WebSocket is (re)built when a Session is actually selected.
+  function showTerminal(s) {
+    if (!s) return;
     currentId = s.id;
+    dashboardEl.classList.add('hidden');
+    termEl.classList.remove('hidden');
+    backBtn.classList.remove('hidden');
+    menuBtn.classList.remove('hidden');
     updateHeader(s);
-    emptyEl.classList.add('hidden');
-    newForm.classList.add('hidden');
-    closeDrawer();
+    renderCards();
+    renderRows();
     ensureTerm();
-    term.reset();
     setKeybarEnabled(true);
-    renderSessions(sessions);
-    connect(s.id);
+    if (!socket || socket.readyState === WebSocket.CLOSED) {
+      connect(s.id);
+    }
   }
 
-  function setKeybarEnabled(on) {
-    keybar.classList.toggle('enabled', on);
-    if (!on) setCtrlLatch(false);
+  function selectSession(s) {
+    showTerminal(s);
+    closeDrawer();
   }
 
-  // New session form.
-  el('btn-new').addEventListener('click', () => {
+  backBtn.addEventListener('click', () => {
+    disconnect();
+    showDashboard();
+  });
+
+  // New session button and form.
+  newBtn.addEventListener('click', () => {
+    const willOpen = newForm.classList.contains('hidden');
     newForm.classList.toggle('hidden');
+    newBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     newError.textContent = '';
-    if (!newForm.classList.contains('hidden')) newCwd.focus();
+    if (willOpen) newCwd.focus();
   });
 
   el('btn-cancel-new').addEventListener('click', () => {
     newForm.classList.add('hidden');
+    newBtn.setAttribute('aria-expanded', 'false');
     newError.textContent = '';
   });
 
@@ -434,9 +544,9 @@
       });
       newName.value = '';
       newForm.classList.add('hidden');
-      const list = await api('/api/sessions');
-      renderSessions(list);
-      const picked = list.find((s) => s.id === created.id) || created;
+      newBtn.setAttribute('aria-expanded', 'false');
+      await refreshSessions();
+      const picked = sessions.find((x) => x.id === created.id) || created;
       selectSession(picked);
     } catch (err) {
       newError.textContent = err.message;
@@ -455,7 +565,7 @@
     scrim.classList.remove('show');
   }
 
-  el('btn-menu').addEventListener('click', () => {
+  menuBtn.addEventListener('click', () => {
     if (sidebar.classList.contains('open')) closeDrawer();
     else openDrawer();
   });
@@ -465,12 +575,22 @@
 
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
+    if (!menuPop.classList.contains('hidden')) {
+      closeMenu();
+      return;
+    }
     if (sidebar.classList.contains('open')) {
       closeDrawer();
       return;
     }
     if (!settingsEl.classList.contains('hidden')) {
       closeSettings();
+      return;
+    }
+    if (!dashboardEl.classList.contains('hidden')) {
+      // Escape leaves a session's terminal back to the dashboard.
+      disconnect();
+      showDashboard();
     }
   });
 
@@ -481,6 +601,27 @@
   const settingsKey = 'cms.appearance.v1';
   const fontSizeMin = 10;
   const fontSizeMax = 28;
+  // Terminal font families; each is a stack ending in generic fallbacks so a
+  // machine missing the named font still renders instead of falling back to an
+  // ugly default. Order matters: named fonts first.
+  const fontStacks = {
+    system: {
+      ui: 'system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif',
+      term: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+    },
+    jetbrains: {
+      ui: '"JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      term: '"JetBrains Mono", "Cascadia Mono", "Noto Sans Mono", "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+    },
+    cascadia: {
+      ui: '"Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      term: '"Cascadia Mono", "JetBrains Mono", "Noto Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+    },
+    noto: {
+      ui: '"Noto Sans Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      term: '"Noto Sans Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+    }
+  };
   const themes = {
     dark: {
       background: '#000000',
@@ -500,17 +641,20 @@
   let appearance = loadAppearance();
 
   function loadAppearance() {
-    const defaults = { theme: 'dark', fontSize: 14, cursorBlink: true };
+    const defaults = { theme: 'dark', fontSize: 14, cursorBlink: true, fontFamily: 'jetbrains' };
     let saved = {};
     try {
       saved = JSON.parse(localStorage.getItem(settingsKey)) || {};
     } catch (e) { /* storage unavailable or corrupt: use defaults */ }
     const fontSize = Number(saved.fontSize);
+    const fontFamily = Object.prototype.hasOwnProperty.call(fontStacks, saved.fontFamily)
+      ? saved.fontFamily : defaults.fontFamily;
     return {
       theme: saved.theme === 'light' ? 'light' : 'dark',
       fontSize: Number.isInteger(fontSize) && fontSize >= fontSizeMin && fontSize <= fontSizeMax
         ? fontSize : defaults.fontSize,
-      cursorBlink: saved.cursorBlink !== false
+      cursorBlink: saved.cursorBlink !== false,
+      fontFamily
     };
   }
 
@@ -522,16 +666,22 @@
 
   function applyAppearance() {
     document.documentElement.dataset.theme = appearance.theme;
+    const stacks = fontStacks[appearance.fontFamily];
+    document.documentElement.style.setProperty('--ui-font', stacks.ui);
     fontSizeEl.textContent = String(appearance.fontSize);
     cursorBlinkEl.checked = appearance.cursorBlink;
     for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
       b.setAttribute('aria-pressed', b.dataset.themeChoice === appearance.theme ? 'true' : 'false');
+    }
+    for (const b of settingsEl.querySelectorAll('[data-font-choice]')) {
+      b.setAttribute('aria-pressed', b.dataset.fontChoice === appearance.fontFamily ? 'true' : 'false');
     }
     document.getElementById('font-dec').disabled = appearance.fontSize <= fontSizeMin;
     document.getElementById('font-inc').disabled = appearance.fontSize >= fontSizeMax;
     if (term) {
       term.options.fontSize = appearance.fontSize;
       term.options.cursorBlink = appearance.cursorBlink;
+      term.options.fontFamily = stacks.term;
       term.options.theme = themes[appearance.theme];
       scheduleFit(0);
     }
@@ -546,22 +696,44 @@
   function openSettings() {
     settingsEl.classList.remove('hidden');
     settingsBackdrop.classList.remove('hidden');
-    settingsBtn.setAttribute('aria-expanded', 'true');
   }
 
   function closeSettings() {
     settingsEl.classList.add('hidden');
     settingsBackdrop.classList.add('hidden');
+  }
+
+  function openMenu() {
+    menuPop.classList.remove('hidden');
+    settingsBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeMenu() {
+    menuPop.classList.add('hidden');
     settingsBtn.setAttribute('aria-expanded', 'false');
   }
 
   settingsBtn.addEventListener('click', () => {
-    if (settingsEl.classList.contains('hidden')) openSettings();
-    else closeSettings();
+    if (menuPop.classList.contains('hidden')) openMenu();
+    else closeMenu();
+  });
+
+  // The font item opens the appearance sheet for theme, family, size and
+  // cursor blink; the menu closes first so the sheet is not covered. The
+  // click must not bubble to the document handler, which would close the
+  // sheet right after opening it.
+  menuAppearance.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    closeMenu();
+    openSettings();
   });
 
   for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
     b.addEventListener('click', () => setAppearance({ theme: b.dataset.themeChoice }));
+  }
+
+  for (const b of settingsEl.querySelectorAll('[data-font-choice]')) {
+    b.addEventListener('click', () => setAppearance({ fontFamily: b.dataset.fontChoice }));
   }
 
   document.getElementById('font-dec').addEventListener('click', () => {
@@ -581,8 +753,12 @@
   settingsBackdrop.addEventListener('click', closeSettings);
 
   document.addEventListener('click', (ev) => {
+    if (!menuPop.classList.contains('hidden')) {
+      if (ev.target.closest('.dropdown')) return;
+      closeMenu();
+    }
     if (settingsEl.classList.contains('hidden')) return;
-    if (settingsEl.contains(ev.target) || settingsBtn.contains(ev.target)) return;
+    if (settingsEl.contains(ev.target)) return;
     closeSettings();
   });
 
@@ -591,7 +767,7 @@
   function ensureTerm() {
     if (term) return;
     term = new Terminal({
-      fontFamily: '"Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      fontFamily: fontStacks[appearance.fontFamily].term,
       fontSize: appearance.fontSize,
       cursorBlink: appearance.cursorBlink,
       scrollback: 5000,
@@ -665,6 +841,10 @@
     ctrlLatch.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 
+  function setKeybarEnabled(on) {
+    keybar.classList.toggle('enabled', on);
+  }
+
   // Ctrl combos: pressing Ctrl once latches it for the next character
   // typed on the system keyboard (or key bar) and then releases. Pressing it
   // a second time cancels. The mapping mirrors a terminal's Ctrl+<key>.
@@ -718,12 +898,12 @@
     const ws = new WebSocket(url);
     socket = ws;
     inReplay = true;
-    setConn('连接中…');
+    setConn('连接中…', 'wait');
 
     ws.onopen = () => {
       if (socket !== ws) return;
       reconnectAttempt = 0;
-      setConn('已连接');
+      setConn('已连接', 'ok');
       // Send the size right away. Replaying at the wrong size draws the old
       // screen with wrong line wrapping until the next resize.
       doFit();
@@ -744,13 +924,13 @@
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null;
-      setConn('已断开');
+      setConn('已断开', 'bad');
       scheduleReconnect(id);
     };
 
     ws.onerror = () => {
       if (socket !== ws) return;
-      setConn('连接错误');
+      setConn('连接错误', 'bad');
     };
   }
 
@@ -765,22 +945,24 @@
       socket = null;
       try { ws.close(); } catch (e) { /* ignore */ }
     }
-    setConn('未连接');
+    setConn('未连接', '');
   }
 
   function scheduleReconnect(id) {
     if (currentId !== id || reconnectTimer) return;
     const delay = Math.min(30000, 1000 * Math.pow(2, reconnectAttempt));
     reconnectAttempt++;
-    setConn('重连中（' + Math.round(delay / 1000) + ' 秒）');
+    setConn('重连中（' + Math.round(delay / 1000) + ' 秒）', 'wait');
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (currentId === id) connect(id);
     }, delay);
   }
 
-  function setConn(text) {
+  function setConn(text, cls) {
     connEl.textContent = text;
+    connEl.className = 'conn' + (cls ? ' ' + cls : '');
+    connEl.title = claudePath ? ('claude: ' + claudePath) : text;
   }
 
   function handleFrame(msg) {
@@ -799,14 +981,14 @@
         enqueueWrite(b64decode(msg.data));
         break;
       case 'exit':
-        setConn('会话已退出');
+        setConn('会话已退出', 'bad');
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
         }
         if (term) term.write('\r\n\x1b[31m[会话已退出]\x1b[0m\r\n');
-        currentId = null;
         setKeybarEnabled(false);
+        currentId = null;
         refreshSessions();
         break;
       default:
@@ -859,9 +1041,9 @@
     if (narrow.addEventListener) narrow.addEventListener('change', onChange);
   }
 
-  // ---------- misc ----------
+  // ---------- boot ----------
 
   applyAppearance();
-
+  showDashboard();
   boot();
 })();

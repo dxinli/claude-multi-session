@@ -112,6 +112,7 @@ func run() error {
 		return fmt.Errorf("监听 %s 失败: %w", addr, err)
 	}
 	logger.Info("服务已启动", "addr", srv.Addr(), "claude", cfg.ClaudePath)
+	logger.Info("登录 token", "token", cfg.Token)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
