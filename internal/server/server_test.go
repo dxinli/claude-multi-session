@@ -66,6 +66,7 @@ type testEnv struct {
 	runner      *tmux.Runner
 	cfg         *config.Config
 	projectsDir string
+	srv         *Server
 	// stop shuts down the HTTP test server, to simulate a service restart.
 	stop func()
 }
@@ -138,6 +139,9 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 	srv := New(cfg, mgr, webFS, logger)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	// Hook settings need the real listener address; the httptest port is only
+	// known after it starts.
+	mgr.SetHookBaseURL(ts.URL)
 
 	return &testEnv{
 		srvURL:      ts.URL,
@@ -146,6 +150,7 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 		runner:      runner,
 		cfg:         cfg,
 		projectsDir: projectsDir,
+		srv:         srv,
 		stop:        ts.Close,
 	}
 }
@@ -897,8 +902,10 @@ func (e *testEnv) recycleService(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(New(e.cfg, mgr, webFS, logger).Handler())
+	srv := New(e.cfg, mgr, webFS, logger)
+	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	mgr.SetHookBaseURL(ts.URL)
 	return &testEnv{
 		srvURL:      ts.URL,
 		cookie:      e.cookie,
@@ -906,6 +913,7 @@ func (e *testEnv) recycleService(t *testing.T) *testEnv {
 		runner:      e.runner,
 		cfg:         e.cfg,
 		projectsDir: e.projectsDir,
+		srv:         srv,
 		stop:        ts.Close,
 	}
 }

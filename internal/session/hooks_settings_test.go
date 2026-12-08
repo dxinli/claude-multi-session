@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dxinli/claude-multi-session/internal/hooks"
 )
 
 // TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt covers the per-session
@@ -129,5 +131,35 @@ func TestInfoReportsWorkspaceTrust(t *testing.T) {
 	}
 	if untrusted.Info().Trusted {
 		t.Fatal("untrusted Session reports trusted=true")
+	}
+}
+
+// TestActivityTransitionsAndNeedsYouHookPoint checks the generic activity
+// states: prompts and tools are running, Stop is done, and #25 has a setter for
+// needs_you without #24 ever producing that value.
+func TestActivityTransitionsAndNeedsYouHookPoint(t *testing.T) {
+	m, _ := newTestManager(t)
+	s := &Session{meta: Meta{ID: newID(), Cwd: "/work"}, mgr: m}
+
+	if got := s.Info().Activity; got != "" || s.Info().HooksActive {
+		t.Fatalf("initial activity = %q/%v, want unknown", got, s.HooksActive())
+	}
+	if got := s.ApplyHook(hooks.Event{Kind: "UserPromptSubmit", Prompt: "hi"}); got != ActivityRunning {
+		t.Fatalf("after prompt activity = %q, want running", got)
+	}
+	if !s.Info().HooksActive {
+		t.Fatal("hooks are not marked active after an event")
+	}
+	if got := s.ApplyHook(hooks.Event{Kind: "Stop"}); got != ActivityDone {
+		t.Fatalf("after Stop activity = %q, want done", got)
+	}
+	if got := s.ApplyHook(hooks.Event{Kind: "PreToolUse", ToolName: "Bash", ToolUseID: "t1"}); got != ActivityRunning {
+		t.Fatalf("after PreToolUse activity = %q, want running (clears done)", got)
+	}
+
+	// #25's PermissionRequest hook sets needs_you through this setter.
+	s.SetActivity(ActivityNeedsYou)
+	if got := s.Info().Activity; got != ActivityNeedsYou {
+		t.Fatalf("activity = %q, want needs_you", got)
 	}
 }

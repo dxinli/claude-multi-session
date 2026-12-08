@@ -6,10 +6,14 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/dxinli/claude-multi-session/internal/hooks"
+	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
 
 // Logger is the small logging surface used by the manager.
@@ -17,6 +21,22 @@ type Logger interface {
 	Info(msg string, args ...any)
 	Error(msg string, args ...any)
 }
+
+// Activity is the realtime state of a Session's current turn, derived from
+// hooks. It is in memory only: after a service restart it is unknown until the
+// next hook event arrives. 需要你 is set by the PermissionRequest hook in #25;
+// #24 defines the value and the SetActivity hook point but never sets it.
+type Activity string
+
+const (
+	// ActivityRunning means the Session is working or waiting for the next
+	// prompt.
+	ActivityRunning Activity = "running"
+	// ActivityNeedsYou means claude is waiting for the user (approval in #25).
+	ActivityNeedsYou Activity = "needs_you"
+	// ActivityDone means the last turn finished (Stop/SubagentStop).
+	ActivityDone Activity = "done"
+)
 
 // State is the Session State exposed to clients.
 type State string
@@ -65,6 +85,12 @@ type Info struct {
 	// Trusted reports whether Claude Code has accepted the workspace trust
 	// dialog for Cwd. Hooks do not run before that, so the page explains it.
 	Trusted bool `json:"trusted"`
+	// Activity is running/needs_you/done while hooks are delivering events; it
+	// is empty for a Session that has not reported yet.
+	Activity Activity `json:"activity,omitempty"`
+	// HooksActive is true once any hook event has been received. Settings may
+	// be written without a SessionStart yet (unknown); false covers both.
+	HooksActive bool `json:"hooksActive"`
 }
 
 // Subscriber is one Attach.
@@ -84,6 +110,14 @@ type Session struct {
 	// it is set by Close, which removes the Session entirely.
 	monitorStopped bool
 	last           time.Time
+
+	// activity and liveItems are the in-memory hook state. They are not
+	// persisted: after a service restart they start empty and rebuild from the
+	// next events (the Transcript remains the durable history).
+	activity    Activity
+	hooksActive bool
+	liveItems   []transcript.Item
+	liveSeq     int64
 
 	ring   *Ring
 	subs   map[*Subscriber]struct{}
@@ -137,6 +171,143 @@ func (s *Session) Meta() Meta {
 	return s.meta
 }
 
+// Activity returns the current realtime Activity.
+func (s *Session) Activity() Activity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activity
+}
+
+// SetActivity changes the Activity. The PermissionRequest hook in #25 calls
+// this with ActivityNeedsYou; #24 only sets running and done from hooks.
+func (s *Session) SetActivity(a Activity) {
+	s.mu.Lock()
+	s.activity = a
+	s.mu.Unlock()
+}
+
+// HooksActive reports whether any hook event has reached this Session.
+func (s *Session) HooksActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hooksActive
+}
+
+// LiveItems returns a copy of the hook-derived Timeline items that have not
+// been reconciled against the Transcript yet.
+func (s *Session) LiveItems() []transcript.Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]transcript.Item(nil), s.liveItems...)
+}
+
+// ApplyHook records one hook event and returns the resulting Activity. It only
+// mutates in-memory state and is cheap: the HTTP handler answers before any
+// blocking work could stall claude.
+func (s *Session) ApplyHook(ev hooks.Event) Activity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hooksActive = true
+
+	switch ev.Kind {
+	case "SessionStart":
+		s.activity = ActivityRunning
+	case "UserPromptSubmit":
+		s.activity = ActivityRunning
+		if text := strings.TrimSpace(ev.Prompt); text != "" {
+			s.appendLiveLocked(transcript.Item{
+				Kind:      "message",
+				Role:      "user",
+				Text:      ev.Prompt,
+				Offset:    s.nextLiveOffsetLocked(),
+				Timestamp: nowTimestamp(),
+			})
+		}
+	case "PreToolUse":
+		s.activity = ActivityRunning
+		result, truncated := "", false
+		s.upsertToolLocked(ev, "running", result, truncated)
+	case "PostToolUse":
+		s.activity = ActivityRunning
+		result, truncated := ev.ResultText()
+		s.upsertToolLocked(ev, "ok", result, truncated)
+	case "PostToolUseFailure":
+		s.activity = ActivityRunning
+		result, truncated := ev.ResultText()
+		s.upsertToolLocked(ev, "error", result, truncated)
+	case "Stop", "SubagentStop":
+		s.activity = ActivityDone
+	case "SessionEnd":
+		s.activity = ActivityDone
+		text := "会话已结束"
+		if ev.Reason != "" {
+			text += "（" + ev.Reason + "）"
+		}
+		s.appendLiveLocked(transcript.Item{
+			Kind:      "notice",
+			Level:     "info",
+			Text:      text,
+			Offset:    s.nextLiveOffsetLocked(),
+			Timestamp: nowTimestamp(),
+		})
+	default:
+		// Unknown events still prove hooks are active; leave the Activity as it
+		// was rather than guessing.
+	}
+	return s.activity
+}
+
+func (s *Session) appendLiveLocked(item transcript.Item) {
+	s.liveItems = append(s.liveItems, item)
+}
+
+// upsertToolLocked updates a live Tool Card by tool_use_id, or appends one.
+// The Transcript later replaces it through MergeLive.
+func (s *Session) upsertToolLocked(ev hooks.Event, status, result string, truncated bool) {
+	for i := range s.liveItems {
+		it := &s.liveItems[i]
+		if it.Kind != "tool" || ev.ToolUseID == "" || it.ID != ev.ToolUseID {
+			continue
+		}
+		if ev.ToolName != "" {
+			it.Name = ev.ToolName
+		}
+		if len(ev.ToolInput) > 0 {
+			it.Input = ev.ToolInput
+		}
+		it.Status = status
+		if result != "" {
+			it.Result = result
+		}
+		it.Truncated = it.Truncated || truncated
+		return
+	}
+	s.liveItems = append(s.liveItems, transcript.Item{
+		ID:        ev.ToolUseID,
+		Kind:      "tool",
+		Name:      ev.ToolName,
+		Input:     ev.ToolInput,
+		Result:    result,
+		Status:    status,
+		Truncated: truncated,
+		Offset:    s.nextLiveOffsetLocked(),
+		Timestamp: nowTimestamp(),
+	})
+}
+
+// nextLiveOffsetLocked returns a monotonically increasing offset that sorts
+// after Transcript byte offsets. Milliseconds keep it within JavaScript's safe
+// integer range while the sequence distinguishes events in the same
+// millisecond.
+func (s *Session) nextLiveOffsetLocked() int64 {
+	s.liveSeq++
+	return time.Now().UnixMilli()*1000 + s.liveSeq%1000
+}
+
+func nowTimestamp() string {
+	return time.Now().UTC().Format(time.RFC3339Nano)
+}
+
 // setName changes the Session Name.
 func (s *Session) setName(name string) {
 	s.mu.Lock()
@@ -188,8 +359,12 @@ func (s *Session) prepareRestart(claudePath string, resume bool, ringSize int) {
 	s.resume = resume
 	s.claudePath = claudePath
 	// The path is rewritten before the new pane starts; do not carry a stale
-	// one from the previous process.
+	// one from the previous process. Hook state belongs to the old turn.
 	s.settingsPath = ""
+	s.activity = ""
+	s.hooksActive = false
+	s.liveItems = nil
+	s.liveSeq = 0
 }
 
 // markDeadPane records an exit found at service start: the pane died while the
@@ -263,6 +438,8 @@ func (s *Session) Info() Info {
 		Cols:         s.meta.Cols,
 		Rows:         s.meta.Rows,
 		Adopted:      s.meta.TmuxName != "",
+		Activity:     s.activity,
+		HooksActive:  s.hooksActive,
 	}
 	if s.meta.ExitCode != nil {
 		code := *s.meta.ExitCode

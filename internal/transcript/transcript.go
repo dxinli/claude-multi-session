@@ -53,6 +53,11 @@ type Timeline struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 	Unavailable bool      `json:"unavailable,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
+	// LiveItems are hook-derived entries that do not appear in the Transcript
+	// yet (a tool call in flight, a just-submitted prompt). Items already
+	// represented in the Transcript are folded into Items, so the page can
+	// render Items followed by LiveItems without duplicates.
+	LiveItems []Item `json:"liveItems,omitempty"`
 }
 
 // Item is one renderable Timeline entry.
@@ -265,6 +270,83 @@ func EncodeProjectDir(cwd string) string {
 func isFile(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular()
+}
+
+// MergeLive folds realtime hook items into a Transcript page. A live tool card
+// whose tool_use_id already has a Transcript card updates that card in place
+// (status, result, missing input) and is not returned separately; a live user
+// prompt whose text already appears as a Transcript user message is dropped.
+// Everything else is returned in extra, ordered by Offset. history is not
+// mutated.
+func MergeLive(history, live []Item) (items []Item, extra []Item) {
+	items = append([]Item(nil), history...)
+	byTool := make(map[string]int, len(items))
+	userText := make(map[string]bool)
+	for i := range items {
+		it := &items[i]
+		if it.Kind == "tool" && it.ID != "" {
+			byTool[it.ID] = i
+		}
+		if it.Kind == "message" && it.Role == "user" {
+			userText[strings.TrimSpace(it.Text)] = true
+		}
+	}
+	for _, item := range live {
+		if item.Kind == "tool" && item.ID != "" {
+			if idx, ok := byTool[item.ID]; ok {
+				items[idx] = overlayLive(items[idx], item)
+				continue
+			}
+		}
+		if item.Kind == "message" && item.Role == "user" {
+			text := strings.TrimSpace(item.Text)
+			if text != "" && userText[text] {
+				continue
+			}
+			userText[text] = true
+		}
+		extra = append(extra, item)
+	}
+	sort.SliceStable(extra, func(i, j int) bool { return extra[i].Offset < extra[j].Offset })
+	return items, extra
+}
+
+// overlayLive applies the newer hook status/result to a Transcript tool card.
+// The Transcript keeps its richer fields (diff, todos, permission); the hook
+// only makes the status and result current before the next Transcript write.
+func overlayLive(history, live Item) Item {
+	if statusRank(live.Status) >= statusRank(history.Status) {
+		if live.Status != "" {
+			history.Status = live.Status
+		}
+		if live.Result != "" {
+			history.Result = live.Result
+			history.Truncated = history.Truncated || live.Truncated
+		}
+	}
+	if len(history.Input) == 0 && len(live.Input) > 0 {
+		history.Input = live.Input
+	}
+	if history.Name == "" || history.Name == "unknown" {
+		if live.Name != "" {
+			history.Name = live.Name
+		}
+	}
+	if live.Truncated {
+		history.Truncated = true
+	}
+	return history
+}
+
+func statusRank(status string) int {
+	switch status {
+	case "ok", "error":
+		return 2
+	case "running":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func normalizeLimit(limit int) int {

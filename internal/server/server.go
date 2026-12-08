@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/dxinli/claude-multi-session/internal/claude"
 	"github.com/dxinli/claude-multi-session/internal/config"
+	"github.com/dxinli/claude-multi-session/internal/hooks"
 	"github.com/dxinli/claude-multi-session/internal/session"
 	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
@@ -33,6 +35,9 @@ const (
 	// maxInputBodyBytes leaves room for base64 and JSON overhead around one
 	// maxInputBytes payload.
 	maxInputBodyBytes = 128 * 1024
+	// maxHookBodyBytes caps a hook payload. Real events are a few KiB; the cap
+	// keeps a misconfigured or hostile local caller from buffering the host.
+	maxHookBodyBytes = 1 << 20
 )
 
 // Server serves the embedded page, the HTTP API and Attach WebSockets.
@@ -56,6 +61,9 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s := &Server{cfg: cfg, mgr: mgr, web: web, log: logger, mux: http.NewServeMux()}
 
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
+	// Hook callbacks authenticate with the per-session token in the path, not
+	// the browser cookie, so they are not behind s.auth.
+	s.mux.HandleFunc("POST /api/hooks/{session}/{token}", s.handleHook)
 	s.mux.Handle("GET /api/sessions", s.auth(http.HandlerFunc(s.handleListSessions)))
 	s.mux.Handle("POST /api/sessions", s.auth(http.HandlerFunc(s.handleCreateSession)))
 	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleRenameSession)))
@@ -275,6 +283,56 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, tl)
+}
+
+// handleHook accepts one Claude Code hook callback. It is outside the cookie
+// auth on purpose: the per-session token in the path is the credential, and the
+// caller must be on loopback. It records the event and answers 204 immediately
+// so a hook can never stall the TUI.
+func (s *Server) handleHook(w http.ResponseWriter, r *http.Request) {
+	if !loopbackRemote(r.RemoteAddr) {
+		writeError(w, http.StatusForbidden, "hook 只接受本机请求")
+		return
+	}
+	sess, ok := s.mgr.Get(r.PathValue("session"))
+	if !ok {
+		writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
+		return
+	}
+	want := sess.Meta().HookToken
+	if want == "" || subtle.ConstantTimeCompare([]byte(r.PathValue("token")), []byte(want)) != 1 {
+		writeError(w, http.StatusUnauthorized, "hook token 无效")
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBodyBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "hook payload 过大")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "读取 hook payload 失败")
+		return
+	}
+	ev, err := hooks.Parse(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "hook payload 无效: "+err.Error())
+		return
+	}
+	sess.ApplyHook(ev)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// loopbackRemote reports whether the TCP peer is the local host. The page
+// listener is 0.0.0.0, so this is what keeps tailnet clients away from the hook
+// endpoint even if they learn a token.
+func loopbackRemote(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 type inputRequest struct {

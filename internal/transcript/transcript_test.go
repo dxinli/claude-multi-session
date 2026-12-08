@@ -472,3 +472,77 @@ func TestReadPaginationDoesNotSplitOneLine(t *testing.T) {
 		t.Fatalf("pages cover %d items, want 5", total)
 	}
 }
+
+// TestMergeLiveFoldsAHookResultIntoItsTranscriptCard checks the reconciliation
+// rule: a PreToolUse/PostToolUse pair must not add a second card when the
+// Transcript already has the tool_use, and the hook result must update the
+// existing card while the Transcript keeps its richer fields.
+func TestMergeLiveFoldsAHookResultIntoItsTranscriptCard(t *testing.T) {
+	history := []Item{
+		{Kind: "message", Role: "user", Text: "跑测试", Offset: 0},
+		{Kind: "tool", ID: "toolu_bash", Name: "Bash", Status: "running", Offset: 100,
+			Input: json.RawMessage(`{"command":"go test"}`), Diff: &Diff{FilePath: "/a"}},
+	}
+	live := []Item{
+		{Kind: "tool", ID: "toolu_bash", Name: "Bash", Status: "ok", Result: "ok all", Offset: 999},
+		{Kind: "tool", ID: "toolu_new", Name: "Read", Status: "running", Offset: 1000},
+	}
+	items, extra := MergeLive(history, live)
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want the two history entries", len(items))
+	}
+	got := items[1]
+	if got.Status != "ok" || got.Result != "ok all" {
+		t.Fatalf("merged card = %+v, want the completion from the hook", got)
+	}
+	if got.Diff == nil || got.Diff.FilePath != "/a" {
+		t.Fatalf("merged card lost the Transcript diff: %+v", got)
+	}
+	if len(extra) != 1 || extra[0].ID != "toolu_new" {
+		t.Fatalf("extra = %+v, want only the new tool", extra)
+	}
+	// The input history slice must not be mutated in place.
+	if history[1].Status != "running" {
+		t.Fatalf("MergeLive mutated its history argument: %+v", history[1])
+	}
+}
+
+// TestMergeLiveKeepsAFinalTranscriptStatus checks that a stale running event
+// cannot reopen a completed card.
+func TestMergeLiveKeepsAFinalTranscriptStatus(t *testing.T) {
+	history := []Item{{Kind: "tool", ID: "toolu_1", Name: "Bash", Status: "ok", Result: "done", Offset: 1}}
+	live := []Item{{Kind: "tool", ID: "toolu_1", Name: "Bash", Status: "running", Offset: 2}}
+	items, extra := MergeLive(history, live)
+	if len(extra) != 0 {
+		t.Fatalf("extra = %+v, want none", extra)
+	}
+	if items[0].Status != "ok" || items[0].Result != "done" {
+		t.Fatalf("card = %+v, want the final Transcript state", items[0])
+	}
+}
+
+// TestMergeLiveDedupesUserPromptsByText checks the prompt mirror: the hook
+// fires before the Transcript is written, so a prompt already present by text
+// must not appear twice.
+func TestMergeLiveDedupesUserPromptsByText(t *testing.T) {
+	history := []Item{{Kind: "message", Role: "user", Text: "请检查构建", Offset: 0}}
+	live := []Item{
+		{Kind: "message", Role: "user", Text: " 请检查构建 ", Offset: 10},
+		{Kind: "message", Role: "user", Text: "新的请求", Offset: 20},
+	}
+	_, extra := MergeLive(history, live)
+	if len(extra) != 1 || extra[0].Text != "新的请求" {
+		t.Fatalf("extra = %+v, want only the new prompt", extra)
+	}
+}
+
+func TestMergeLiveOrdersExtraByOffset(t *testing.T) {
+	live := []Item{
+		{Kind: "message", Role: "user", Text: "第二", Offset: 20},
+		{Kind: "notice", Text: "第一", Offset: 10},
+	}
+	_, extra := MergeLive(nil, live)
+	if len(extra) != 2 || extra[0].Offset != 10 || extra[1].Offset != 20 {
+		t.Fatalf("extra = %+v, want ascending offsets", extra)
+	}
+}

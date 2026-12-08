@@ -440,19 +440,30 @@ func (m *Manager) removeHookSettings(id string) {
 // Timeline reads a Session's Transcript and returns one render-ready page.
 // A missing transcript is not an error: the page gets an unavailable Timeline
 // with a reason. Only an unknown Session returns ErrNotFound.
+//
+// On the latest page (before == 0) hook events that are not in the Transcript
+// yet are merged in: a live Tool Card updates its Transcript card, and the rest
+// are returned as LiveItems. Older pages stay pure Transcript so pagination is
+// unaffected.
 func (m *Manager) Timeline(id string, limit int, before int64) (transcript.Timeline, error) {
 	s, ok := m.Get(id)
 	if !ok {
 		return transcript.Timeline{}, ErrNotFound
 	}
 	meta := s.Meta()
-	return transcript.Build(transcript.Options{
+	tl := transcript.Build(transcript.Options{
 		ProjectsDir: m.opts.ProjectsDir,
 		Cwd:         meta.Cwd,
 		SessionID:   meta.ClaudeSessionID,
 		Limit:       limit,
 		Before:      before,
-	}), nil
+	})
+	if before == 0 {
+		if live := s.LiveItems(); len(live) > 0 {
+			tl.Items, tl.LiveItems = transcript.MergeLive(tl.Items, live)
+		}
+	}
+	return tl, nil
 }
 
 // StartMaintenance starts the periodic pruning of expired exited Sessions, so a
