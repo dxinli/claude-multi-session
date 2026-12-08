@@ -322,3 +322,77 @@ func TestResumeObservedErrors(t *testing.T) {
 		t.Fatalf("removed transcript error = %v, want ErrObservedNotFound", err)
 	}
 }
+
+// TestCreateResumedRestartKeepsConversation checks the takeover's future: the
+// resumed Claude Session ID survives a resume restart, while "new conversation"
+// replaces it with a fresh ID.
+func TestCreateResumedRestartKeepsConversation(t *testing.T) {
+	skipWithoutTmux(t)
+	type call struct {
+		id     string
+		resume bool
+	}
+	var mu sync.Mutex
+	var calls []call
+
+	m, _ := newTestManagerPaneAt(t, t.TempDir(), func(s *Session) string {
+		s.mu.Lock()
+		resume := s.resume
+		s.mu.Unlock()
+		mu.Lock()
+		calls = append(calls, call{id: s.Meta().ClaudeSessionID, resume: resume})
+		mu.Unlock()
+		return "exec sleep 0.2"
+	})
+	projectsDir := filepath.Join(t.TempDir(), "projects")
+	m.opts.ProjectsDir = projectsDir
+	m.initObserved()
+
+	ctx := context.Background()
+	id := "16161616-1616-4616-8616-161616161616"
+	workDir := t.TempDir()
+	writeObservedConversation(t, projectsDir, "-work-restart", id, workDir)
+	if err := m.RefreshObserved(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := m.ResumeObserved(ctx, id, "续开")
+	if err != nil {
+		t.Fatalf("ResumeObserved: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close(context.Background(), s.Meta().ID) })
+	waitExited(t, s)
+
+	if err := m.Restart(ctx, s.Meta().ID, true); err != nil {
+		t.Fatalf("resume restart: %v", err)
+	}
+	if got := s.Meta().ClaudeSessionID; got != id {
+		t.Fatalf("resume restart changed the Claude Session ID: %q, want %q", got, id)
+	}
+	waitExited(t, s)
+
+	if err := m.Restart(ctx, s.Meta().ID, false); err != nil {
+		t.Fatalf("new-conversation restart: %v", err)
+	}
+	newID := s.Meta().ClaudeSessionID
+	if newID == id {
+		t.Fatalf("new conversation kept the resumed Claude Session ID %q", id)
+	}
+	waitExited(t, s)
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []call{
+		{id: id, resume: true},     // resume takeover
+		{id: id, resume: true},     // restart with resume
+		{id: newID, resume: false}, // new conversation
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("pane calls = %+v, want %+v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("pane call %d = %+v, want %+v", i, calls[i], want[i])
+		}
+	}
+}

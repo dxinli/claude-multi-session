@@ -140,3 +140,50 @@ func TestScanMissingProjectsDirIsEmpty(t *testing.T) {
 		t.Fatalf("Scan returned %d files from a missing directory", len(got))
 	}
 }
+
+// TestScanStaticObservedFixtures runs Scan over the checked-in fixture tree.
+// It covers encoded project directories, a transcript without cwd, subagent
+// exclusion and a duplicated Session ID; the duplicate's mtimes are set after
+// copying so the newest-file rule has a deterministic outcome.
+func TestScanStaticObservedFixtures(t *testing.T) {
+	dst := t.TempDir()
+	if err := os.CopyFS(dst, os.DirFS(filepath.Join("testdata", "observed"))); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	oldPath := filepath.Join(dst, "-tmp-observed-dup-old", "dddddddd-dddd-4ddd-8ddd-dddddddddddd.jsonl")
+	newPath := filepath.Join(dst, "-tmp-observed-dup-new", "dddddddd-dddd-4ddd-8ddd-dddddddddddd.jsonl")
+	if err := os.Chtimes(oldPath, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(newPath, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := Scan(dst)
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("Scan found %d sessions, want 3 (subagent excluded, duplicate merged): %+v", len(got), got)
+	}
+	byID := make(map[string]ObservedFile, len(got))
+	for _, f := range got {
+		byID[f.SessionID] = f
+	}
+	main := byID["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]
+	if main.Cwd != "/home/sakura/code/project/observed-demo" || main.Name != "静态观察会话" {
+		t.Errorf("static main fixture = %+v", main)
+	}
+	if main.Slug != "-home-sakura-code-project-observed-demo" {
+		t.Errorf("slug = %q", main.Slug)
+	}
+	if _, ok := byID["cccccccc-cccc-4ccc-8ccc-cccccccccccc"]; ok {
+		t.Fatal("subagent session was discovered as an Observed Session")
+	}
+	dup := byID["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]
+	if dup.Cwd != "/work/dup-new" || dup.Path != newPath {
+		t.Fatalf("duplicate chosen = %+v, want the newest file %s", dup, newPath)
+	}
+}
