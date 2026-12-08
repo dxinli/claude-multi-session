@@ -35,3 +35,46 @@ func TestAssetsAreLocalAndEmbedded(t *testing.T) {
 		}
 	}
 }
+
+// TestPageWiresTimelineRegions keeps the page's contract with app.js: the
+// Timeline, Prompt Box and collapsible Terminal pane are the three regions the
+// script drives, and the Markdown parser comes with a sanitizer.
+func TestPageWiresTimelineRegions(t *testing.T) {
+	page, err := fs.ReadFile(FS, "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`id="timeline-items"`,
+		`id="prompt-input"`,
+		`id="terminal-pane"`,
+		`vendor/marked/marked.min.js`,
+		`vendor/purify/purify.min.js`,
+		`vendor/addon-search/addon-search.js`,
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("index.html is missing %q", want)
+		}
+	}
+}
+
+// TestVendoredVersionsAreRecorded pins the third-party versions claimed in the
+// design doc and PR evidence.
+func TestVendoredVersionsAreRecorded(t *testing.T) {
+	for path, want := range map[string]string{
+		"vendor/xterm/VERSION":        "5.5.0",
+		"vendor/addon-fit/VERSION":    "0.10.0",
+		"vendor/addon-search/VERSION": "0.15.0",
+		"vendor/marked/VERSION":       "12.0.2",
+		"vendor/purify/VERSION":       "3.1.6",
+	} {
+		data, err := fs.ReadFile(FS, path)
+		if err != nil {
+			t.Errorf("read %s: %v", path, err)
+			continue
+		}
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s does not record version %s", path, want)
+		}
+	}
+}
