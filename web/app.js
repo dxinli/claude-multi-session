@@ -1281,89 +1281,19 @@
 
   // ---------- terminal adapter ----------
 
-  const termFonts = {
-    jetbrains: '"JetBrains Mono", "Cascadia Mono", "Noto Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    system: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    cascadia: '"Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    noto: '"Noto Sans Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-  };
-
-  const termThemes = {
-    dark: {
-      background: '#191613',
-      foreground: '#f3ece5',
-      cursor: '#d97757',
-      cursorAccent: '#191613',
-      selectionBackground: 'rgba(217, 119, 87, 0.35)'
-    },
-    light: {
-      background: '#fbf8f3',
-      foreground: '#2b241f',
-      cursor: '#c05a38',
-      cursorAccent: '#ffffff',
-      selectionBackground: 'rgba(192, 90, 56, 0.25)'
-    }
-  };
+  const fontFamilies = ['jetbrains', 'system', 'cascadia', 'noto'];
 
   function createTerminalAdapter(container) {
-    const term = new Terminal({
-      fontFamily: termFonts[appearance.fontFamily],
-      fontSize: appearance.fontSize,
-      cursorBlink: appearance.cursorBlink,
-      scrollback: 5000,
-      theme: termThemes[appearance.theme]
+    return window.TerminalPane.create(container, {
+      appearance: appearance,
+      onData: (data) => sendInput(consumeCtrlLatch(data)),
+      onResize: () => scheduleFit(150)
     });
-    const fitAddon = new FitAddon.FitAddon();
-    term.loadAddon(fitAddon);
-    let searchAddon = null;
-    if (window.SearchAddon && window.SearchAddon.SearchAddon) {
-      searchAddon = new window.SearchAddon.SearchAddon();
-      term.loadAddon(searchAddon);
-    }
-    term.open(container);
-    term.onData((data) => sendInput(consumeCtrlLatch(data)));
-
-    let observer = null;
-    if ('ResizeObserver' in window) {
-      observer = new ResizeObserver(() => scheduleFit(150));
-      observer.observe(container);
-    } else {
-      window.addEventListener('resize', () => scheduleFit(150));
-    }
-
-    return {
-      feed(bytes) { term.write(bytes); },
-      reset() { term.reset(); },
-      fit() {
-        if (!container.offsetWidth || !container.offsetHeight) return null;
-        try { fitAddon.fit(); } catch (e) { return null; }
-        return { cols: term.cols, rows: term.rows };
-      },
-      focus() { term.focus(); },
-      scrollToBottom() { term.scrollToBottom(); },
-      setAppearance(a) {
-        term.options.fontFamily = termFonts[a.fontFamily];
-        term.options.fontSize = a.fontSize;
-        term.options.cursorBlink = a.cursorBlink;
-        term.options.theme = termThemes[a.theme];
-        this.fit();
-      },
-      search(query, direction) {
-        if (!searchAddon) return;
-        if (!query) {
-          searchAddon.clearDecorations();
-          return;
-        }
-        if (direction < 0) searchAddon.findPrevious(query, { incremental: true });
-        else searchAddon.findNext(query, { incremental: true });
-      }
-    };
   }
 
   function ensureTerm() {
     if (termAdapter) return termAdapter;
     termAdapter = createTerminalAdapter(termEl);
-    termAdapter.setAppearance(appearance);
     return termAdapter;
   }
 
@@ -1621,7 +1551,7 @@
       fontSize: Number.isInteger(fontSize) && fontSize >= fontSizeMin && fontSize <= fontSizeMax
         ? fontSize : defaults.fontSize,
       cursorBlink: saved.cursorBlink !== false,
-      fontFamily: Object.prototype.hasOwnProperty.call(termFonts, saved.fontFamily)
+      fontFamily: fontFamilies.indexOf(saved.fontFamily) >= 0
         ? saved.fontFamily : defaults.fontFamily
     };
   }
