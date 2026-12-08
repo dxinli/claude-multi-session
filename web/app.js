@@ -265,7 +265,7 @@
   }
 
   function observedName(o) {
-    return o.name || basename(o.cwd) || '外部会话';
+    return o.name || basename(o.cwd) || '观察会话';
   }
 
   function observedMeta(o) {
@@ -592,7 +592,7 @@
     overviewObserved.textContent = '';
     overviewObservedCount.textContent = String(observed.length);
     if (!observed.length) {
-      overviewObserved.appendChild(make('p', 'group-empty', '没有外部观察会话'));
+      overviewObserved.appendChild(make('p', 'group-empty', '没有观察会话'));
       return;
     }
     for (const o of observed) overviewObserved.appendChild(renderObservedCard(o));
@@ -849,7 +849,7 @@ promptForm.classList.remove('hidden');
     observedNoteEl.textContent = o.active
       ? '这是观察会话，只读；最近仍有写入，原进程可能仍在运行。需要继续时点击「以 resume 继续」。'
       : '这是观察会话，只读。需要继续时点击「以 resume 继续」创建托管会话。';
-    hooksHintEl.classList.add('hidden');
+hooksHintEl.classList.add('hidden');
     // Observed Sessions have no hooks or Attach PTY, so approval cards never
     // apply; hide a shelf left over from the previous managed Session.
     renderPermissions();
