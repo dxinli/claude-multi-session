@@ -85,6 +85,14 @@ type Manager struct {
 	// maintainStop is closed by Shutdown to stop the periodic prune.
 	maintainOnce sync.Once
 	maintainStop chan struct{}
+
+	// observed caches externally created Claude sessions under ProjectsDir.
+	// observedStop is closed by Shutdown; the start/stop Once guards keep a
+	// never-started watcher from being closed twice.
+	observed          *observedCache
+	observedStartOnce sync.Once
+	observedStopOnce  sync.Once
+	observedStop      chan struct{}
 }
 
 // NewManager creates the state directory and restores the persisted Session
@@ -126,12 +134,14 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 
 	m := &Manager{
-		opts:     opts,
-		sessions: make(map[string]*Session),
-		metaPath: filepath.Join(opts.StateDir, "sessions.json"),
-		closing:  make(map[string]bool),
+		opts:         opts,
+		sessions:     make(map[string]*Session),
+		metaPath:     filepath.Join(opts.StateDir, "sessions.json"),
+		closing:      make(map[string]bool),
+		observedStop: make(chan struct{}),
 	}
 	m.load()
+	m.initObserved()
 	return m, nil
 }
 
@@ -497,6 +507,7 @@ func (m *Manager) Shutdown() {
 			close(m.maintainStop)
 		}
 	})
+	m.stopObserved()
 	m.mu.Lock()
 	sessions := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {
