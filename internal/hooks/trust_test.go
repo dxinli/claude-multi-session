@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeTrustConfig(t *testing.T, body string) string {
@@ -88,5 +89,31 @@ func TestWorkspaceTrustedHonorsClaudeConfigDir(t *testing.T) {
 	}
 	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		t.Fatal("WorkspaceTrusted wrote the Claude config; trust is read-only")
+	}
+}
+
+// TestWorkspaceTrustedPicksUpAChangedConfig checks the cache invalidation: a
+// rewrite with a new mtime (Claude accepting trust) must be observed instead of
+// serving the previous map for the life of the process.
+func TestWorkspaceTrustedPicksUpAChangedConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	config := filepath.Join(dir, ".claude.json")
+	if err := os.WriteFile(config, []byte(`{"projects":{"/repo":{"hasTrustDialogAccepted":false}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if WorkspaceTrusted("/repo") {
+		t.Fatal("WorkspaceTrusted trusted a false entry")
+	}
+
+	if err := os.WriteFile(config, []byte(`{"projects":{"/repo":{"hasTrustDialogAccepted":true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(config, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if !WorkspaceTrusted("/repo") {
+		t.Fatal("WorkspaceTrusted served a stale cached map after the config changed")
 	}
 }
