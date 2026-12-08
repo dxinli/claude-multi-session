@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -225,6 +226,12 @@ func TestHookEndpointDrivesActivityAndLiveTimeline(t *testing.T) {
 	if a, _ := activity(t); a != session.ActivityDone {
 		t.Fatalf("activity after a late PreToolUse = %q, want done", a)
 	}
+	// A future/unknown hook event proves hooks are alive without guessing at
+	// the Activity, so done stays done.
+	post(t, map[string]any{"hook_event_name": "SomeFutureEvent"})
+	if a, _ := activity(t); a != session.ActivityDone {
+		t.Fatalf("activity after an unknown event = %q, want done", a)
+	}
 	post(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "继续"})
 	if a, _ := activity(t); a != session.ActivityRunning {
 		t.Fatalf("activity after the next prompt = %q, want running", a)
@@ -317,6 +324,111 @@ func TestHookEndpointFoldsIntoTranscript(t *testing.T) {
 	}
 	if !liveTool {
 		t.Fatalf("new live tool missing from liveItems: %+v", tl.LiveItems)
+	}
+}
+
+// TestHookEndpointLatePreToolUseKeepsToolResult checks the async-hook ordering
+// at the API: PreToolUse may arrive after PostToolUse. It may enrich the card's
+// name/input but must not replace ok/error with running.
+func TestHookEndpointLatePreToolUseKeepsToolResult(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	path := hookPath(sess)
+
+	post := func(t *testing.T, v any) {
+		t.Helper()
+		resp, data := env.req(t, http.MethodPost, path, hookBody(t, v))
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("hook = %d (%s), want 204", resp.StatusCode, data)
+		}
+	}
+	find := func(t *testing.T, tl transcript.Timeline) transcript.Item {
+		t.Helper()
+		for _, it := range tl.LiveItems {
+			if it.ID == "toolu_1" {
+				return it
+			}
+		}
+		t.Fatalf("toolu_1 missing from liveItems: %+v", tl.LiveItems)
+		return transcript.Item{}
+	}
+
+	post(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "hi"})
+	post(t, map[string]any{
+		"hook_event_name": "PostToolUse",
+		"tool_name":       "Bash",
+		"tool_use_id":     "toolu_1",
+		"tool_response":   map[string]any{"stdout": "done\n"},
+	})
+	resp, data := env.req(t, http.MethodGet, "/api/sessions/"+sess.Meta().ID+"/timeline", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeline = %d (%s)", resp.StatusCode, data)
+	}
+	var tl transcript.Timeline
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	first := find(t, tl)
+	if first.Status != "ok" || !strings.Contains(first.Result, "done") {
+		t.Fatalf("card after PostToolUse = %+v", first)
+	}
+
+	post(t, map[string]any{
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "Bash",
+		"tool_use_id":     "toolu_1",
+		"tool_input":      map[string]any{"command": "echo done"},
+	})
+	resp, data = env.req(t, http.MethodGet, "/api/sessions/"+sess.Meta().ID+"/timeline", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeline = %d (%s)", resp.StatusCode, data)
+	}
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	late := find(t, tl)
+	if late.Status != "ok" || !strings.Contains(late.Result, "done") {
+		t.Fatalf("late PreToolUse downgraded the card: %+v", late)
+	}
+	if len(late.Input) == 0 {
+		t.Fatal("late PreToolUse did not merge the input")
+	}
+}
+
+// TestHookEndpointCapsLiveTimeline keeps a long-lived Session's memory and
+// Timeline payload bounded: only the newest 200 live items survive.
+func TestHookEndpointCapsLiveTimeline(t *testing.T) {
+	const cap = 200 // DESIGN §8: liveItems keeps the newest 200 per Session.
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	path := hookPath(sess)
+	total := cap + 5
+	for i := 0; i < total; i++ {
+		resp, data := env.req(t, http.MethodPost, path, hookBody(t, map[string]any{
+			"hook_event_name": "UserPromptSubmit",
+			"prompt":          fmt.Sprintf("p%d", i),
+		}))
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("hook %d = %d (%s), want 204", i, resp.StatusCode, data)
+		}
+	}
+
+	resp, data := env.req(t, http.MethodGet, "/api/sessions/"+sess.Meta().ID+"/timeline", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeline = %d (%s)", resp.StatusCode, data)
+	}
+	var tl transcript.Timeline
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	if len(tl.LiveItems) != cap {
+		t.Fatalf("live items = %d, want capped at %d", len(tl.LiveItems), cap)
+	}
+	if first := tl.LiveItems[0].Text; first != "p5" {
+		t.Fatalf("oldest kept item = %q, want p5", first)
+	}
+	if last := tl.LiveItems[len(tl.LiveItems)-1].Text; last != fmt.Sprintf("p%d", total-1) {
+		t.Fatalf("newest item = %q", last)
 	}
 }
 
