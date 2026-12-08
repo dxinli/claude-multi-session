@@ -142,6 +142,10 @@
   // The shelf must stay visible for the transient result note even after the
   // last card is gone; otherwise the note is hidden with the shelf.
   let permissionNoteVisible = false;
+  // A pending-list response can be older than a resolution broadcast from
+  // another client. Remember resolved IDs for this Session so a stale list
+  // cannot put the card back.
+  let resolvedPermissionIDs = new Set();
 
   const drafts = new Map();
 
@@ -681,6 +685,7 @@
     currentId = null;
     currentSession = null;
     permissionCards = [];
+    resolvedPermissionIDs = new Set();
     clearPermissionNote();
     timelineSeq++;
     closeTerminal();
@@ -710,6 +715,7 @@
       timelineItems = [];
       liveItems = [];
       permissionCards = [];
+      resolvedPermissionIDs = new Set();
       clearPermissionNote();
       timelineBefore = 0;
       timelineHasMore = false;
@@ -1469,6 +1475,7 @@
 
   function upsertPermissionCard(card) {
     if (!card || !card.id) return;
+    if (resolvedPermissionIDs.has(card.id)) return;
     const i = permissionCards.findIndex((c) => c.id === card.id);
     if (i >= 0) permissionCards[i] = card;
     else permissionCards.push(card);
@@ -1476,6 +1483,9 @@
   }
 
   function removePermissionCard(id) {
+    if (!id) return;
+    if (resolvedPermissionIDs.size > 500) resolvedPermissionIDs.clear();
+    resolvedPermissionIDs.add(id);
     const before = permissionCards.length;
     permissionCards = permissionCards.filter((c) => c.id !== id);
     if (permissionCards.length !== before) renderPermissions();
@@ -1573,7 +1583,8 @@
     try {
       const body = await api('/api/permissions?session=' + encodeURIComponent(id));
       if (currentId !== id) return;
-      permissionCards = (body && body.cards) || [];
+      permissionCards = ((body && body.cards) || [])
+        .filter((card) => card && card.id && !resolvedPermissionIDs.has(card.id));
       renderPermissions();
     } catch (err) {
       if (!handleAuthError(err) && currentId === id) {
