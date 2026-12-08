@@ -870,6 +870,7 @@
 
   async function loadTimeline(older) {
     if (!currentId || timelineLoading) return;
+    if (older && timelineBefore <= 0) return;
     const id = currentId;
     const seq = ++timelineSeq;
     timelineLoading = true;
@@ -919,7 +920,8 @@
     timelineStatusEl.textContent = '';
     timelineStatusEl.className = 'timeline-status hidden';
 
-    timelineMoreEl.classList.toggle('hidden', !(timelineHasMore && !timelineUnavailable));
+    timelineMoreEl.classList.toggle('hidden',
+      !(timelineHasMore && timelineBefore > 0 && !timelineUnavailable));
     timelineMoreEl.disabled = timelineLoading;
 
     if (timelineError) {
@@ -949,6 +951,10 @@
       timelineEl.scrollTop = oldTop + delta;
     } else if (nearBottom || !oldHeight) {
       requestAnimationFrame(() => { timelineEl.scrollTop = timelineEl.scrollHeight; });
+    } else {
+      // Replacing the list resets scrollTop in most browsers; keep the reader
+      // where they were when a background refresh lands.
+      timelineEl.scrollTop = oldTop;
     }
   }
 

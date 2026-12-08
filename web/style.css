@@ -132,6 +132,7 @@ input:focus, textarea:focus {
   box-shadow: 0 0 0 3px var(--accent-dim);
 }
 input::placeholder, textarea::placeholder { color: var(--faint); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 .error { color: var(--danger); min-height: 1.2em; margin: 6px 0 0; }
 .error:empty { display: none; }
@@ -854,13 +855,14 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 }
 .prompt-box textarea {
   resize: none;
-  min-height: 40px;
+  /* 44px fits one 16px mobile line plus padding; autoGrowPrompt grows it. */
+  min-height: 44px;
   max-height: 180px;
   line-height: 1.5;
   border-radius: 12px;
   padding: 9px 12px;
 }
-.prompt-box .send { align-self: end; height: 40px; padding: 0 18px; border-radius: 11px; }
+.prompt-box .send { align-self: end; height: 44px; padding: 0 18px; border-radius: 11px; }
 .prompt-error { grid-column: 1 / -1; margin: 0; }
 
 /* ---------- terminal pane ---------- */

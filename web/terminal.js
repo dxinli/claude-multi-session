@@ -35,6 +35,10 @@
       fontFamily: FONTS[initial.fontFamily] || FONTS.jetbrains,
       fontSize: initial.fontSize || 14,
       cursorBlink: initial.cursorBlink !== false,
+      // pipe-pane captures the pane's raw stream, where a bare LF does not
+      // return to column 0. A real terminal's line discipline would; xterm
+      // only does it when convertEol is on.
+      convertEol: true,
       scrollback: 5000,
       theme: THEMES[initial.theme] || THEMES.dark
     });
