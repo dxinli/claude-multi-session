@@ -1068,10 +1068,10 @@
   }
 
   function renderTool(item) {
-    // Errors and human permission decisions need to be seen; automatic
-    // config-sourced accepts stay collapsed with ordinary tool calls.
+    // Errors and any permission decision need to be seen; thinking and
+    // ordinary tool calls stay collapsed.
     const p = item.permission;
-    const notablePermission = !!p && (p.decision === 'reject' || String(p.source || '').startsWith('user_'));
+    const notablePermission = !!p;
     const openByDefault = item.status === 'error' ||
       notablePermission || item.name === 'ExitPlanMode' || !!item.plan;
     const details = make('details', 'tool-card tool-' + String(item.name || 'unknown').toLowerCase());

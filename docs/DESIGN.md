@@ -254,7 +254,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 - **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** 分组展示 **Session** 卡片。当前规则：非零退出码进入“需要你”（hooks 权限卡片接入后扩展为等待审批），`running`/`attached` 进入“运行中”，其余 `exited` 进入“最近结束”。卡片显示状态点、名字、状态、**Working Directory**、最后输出时间，并提供重启/新对话/重命名/关闭。手机单列。
 - **侧栏**：**Session** 按 **Working Directory** 分组，组头显示目录名与数量，悬停看完整路径；每行只保留重命名与关闭，重启/新对话在总览卡片与顶栏会话菜单里，保持行宽。手机收进带遮罩的抽屉。
-- **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、人工权限决定（拒绝或 `user_*` 来源）与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
+- **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、权限结果与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
 - **分页**：进入会话先取最新 100 条；有更早内容时顶部显示“加载更早”，用响应里的 `before` 字节偏移继续取，插入时保持滚动位置。
 - **Prompt Box**：固定在 Timeline 底部安全区之上。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
 - **Terminal pane**：默认收起；顶栏终端按钮展开（手机全屏覆盖）。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。
