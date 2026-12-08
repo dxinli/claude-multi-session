@@ -63,6 +63,15 @@ type discoveryEnvelope struct {
 // A missing projectsDir is an empty result, not an error. Individual unreadable
 // files are skipped; only a failure to read projectsDir itself is returned.
 func Scan(projectsDir string) ([]ObservedFile, error) {
+	return ScanWithPrevious(projectsDir, nil)
+}
+
+// ScanWithPrevious is Scan with a per-file metadata cache. When an entry in
+// previous has the same absolute path, modification time and size, its Cwd and
+// Name are reused instead of re-reading the transcript head and tail. An
+// unchanged-file sweep therefore only stats each file, which keeps continuous
+// refresh cheap on a large corpus.
+func ScanWithPrevious(projectsDir string, previous []ObservedFile) ([]ObservedFile, error) {
 	if projectsDir == "" {
 		projectsDir = DefaultProjectsDir()
 	}
@@ -72,6 +81,13 @@ func Scan(projectsDir string) ([]ObservedFile, error) {
 			return nil, nil
 		}
 		return nil, err
+	}
+
+	cached := make(map[string]ObservedFile, len(previous))
+	for _, f := range previous {
+		if f.Path != "" {
+			cached[f.Path] = f
+		}
 	}
 
 	byID := make(map[string]ObservedFile)
@@ -93,6 +109,9 @@ func Scan(projectsDir string) ([]ObservedFile, error) {
 				continue
 			}
 			path := filepath.Join(projectDir, f.Name())
+			if abs, err := filepath.Abs(path); err == nil {
+				path = abs
+			}
 			st, err := os.Stat(path)
 			if err != nil || !st.Mode().IsRegular() {
 				continue
@@ -104,8 +123,15 @@ func Scan(projectsDir string) ([]ObservedFile, error) {
 				UpdatedAt: st.ModTime().UTC(),
 				Size:      st.Size(),
 			}
-			info.Cwd = readFirstCwd(path)
-			info.Name = readDisplayName(path, st.Size())
+			if prev, ok := cached[path]; ok && prev.Size == info.Size &&
+				prev.UpdatedAt.UnixNano() == info.UpdatedAt.UnixNano() {
+				// Unchanged file: reuse parsed metadata instead of re-reading.
+				info.Cwd = prev.Cwd
+				info.Name = prev.Name
+			} else {
+				info.Cwd = readFirstCwd(path)
+				info.Name = readDisplayName(path, st.Size())
+			}
 
 			if prev, ok := byID[sessionID]; ok && !info.UpdatedAt.After(prev.UpdatedAt) {
 				continue

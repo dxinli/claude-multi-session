@@ -35,6 +35,10 @@ const (
 	// for the takeover risk warning, never a truth about whether a process is
 	// still running.
 	ObservedActiveWindow = 2 * time.Minute
+
+	// observedRefreshDebounce coalesces filesystem events. A Claude turn writes
+	// many transcript chunks; without this, every chunk would trigger a sweep.
+	observedRefreshDebounce = time.Second
 )
 
 // observedPollInterval is the fallback rescan period when filesystem events are
@@ -70,7 +74,11 @@ type observedCache struct {
 func (c *observedCache) refresh() error {
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
-	files, err := transcript.Scan(c.projectsDir)
+	// Reuse the previous scan's parsed Cwd/Name for files whose path, mtime and
+	// size did not change. Only changed files are opened, so a sweep over an
+	// idle corpus is just a stat pass.
+	prev := c.snapshot()
+	files, err := transcript.ScanWithPrevious(c.projectsDir, prev)
 	if err != nil {
 		return err
 	}
@@ -143,9 +151,11 @@ func (m *Manager) stopObserved() {
 
 // observeLoop keeps the cache fresh. fsnotify events are the fast path; the
 // ticker is the fallback for events the watcher misses (for example a project
-// directory created before it was watched). The transcript is never treated as
-// a realtime bus: a slow rescan only delays the next list, it does not block
-// any Session.
+// directory created before it was watched). File events are coalesced with a
+// short debounce so a burst of transcript chunks causes one sweep, not one per
+// chunk. The loop is single-threaded, so at most one scan runs at a time. The
+// transcript is never treated as a realtime bus: a slow rescan only delays the
+// next list, it does not block any Session.
 func (m *Manager) observeLoop() {
 	ticker := time.NewTicker(observedPollInterval)
 	defer ticker.Stop()
@@ -166,11 +176,41 @@ func (m *Manager) observeLoop() {
 		events = w.Events
 		errs = w.Errors
 	}
+
+	var debounce *time.Timer
+	var debounceC <-chan time.Time
+	defer func() {
+		if debounce != nil {
+			debounce.Stop()
+		}
+	}()
+	schedule := func() {
+		if debounce == nil {
+			debounce = time.NewTimer(observedRefreshDebounce)
+			debounceC = debounce.C
+			return
+		}
+		if !debounce.Stop() {
+			select {
+			case <-debounce.C:
+			default:
+			}
+		}
+		debounce.Reset(observedRefreshDebounce)
+	}
+
 	for {
 		select {
 		case <-m.observedStop:
 			return
 		case <-ticker.C:
+			if err := m.RefreshObserved(); err != nil {
+				m.opts.Logger.Error("重新扫描观察会话失败", "err", err)
+			}
+			m.addObservedWatches(w)
+		case <-debounceC:
+			debounce = nil
+			debounceC = nil
 			if err := m.RefreshObserved(); err != nil {
 				m.opts.Logger.Error("重新扫描观察会话失败", "err", err)
 			}
@@ -182,10 +222,7 @@ func (m *Manager) observeLoop() {
 				continue
 			}
 			if ev.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename) != 0 {
-				if err := m.RefreshObserved(); err != nil {
-					m.opts.Logger.Error("重新扫描观察会话失败", "err", err)
-				}
-				m.addObservedWatches(w)
+				schedule()
 			}
 		case _, ok := <-errs:
 			if !ok {
