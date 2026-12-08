@@ -1,0 +1,133 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt covers the per-session
+// settings contract: a 0600 file in the settings directory, the token in the
+// hook URL (not the argv), --settings in the pane command, and no --bare or
+// --safe-mode. The token survives a rewrite so a service restart does not
+// invalidate the settings a running pane already loaded.
+func TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewManager(Options{
+		StateDir:    filepath.Join(dir, "state"),
+		SettingsDir: filepath.Join(dir, "settings"),
+		HookBaseURL: "http://127.0.0.1:4281",
+		ClaudePath:  "/opt/bin/claude",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{
+		meta:       Meta{ID: newID(), ClaudeSessionID: newID(), Cwd: "/work/app"},
+		claudePath: "/opt/bin/claude",
+		mgr:        m,
+	}
+	path := m.ensureHookSettings(s)
+	if path == "" {
+		t.Fatal("ensureHookSettings returned no path")
+	}
+	if want := filepath.Join(dir, "settings", s.meta.ID+".json"); path != want {
+		t.Fatalf("path = %q, want %q", path, want)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("settings mode = %o, want 600", st.Mode().Perm())
+	}
+	token := s.Meta().HookToken
+	if token == "" {
+		t.Fatal("Session has no hook token; the endpoint could not authenticate it")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Type string `json:"type"`
+				URL  string `json:"url"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("settings JSON: %v\n%s", err, data)
+	}
+	wantURL := "http://127.0.0.1:4281/api/hooks/" + s.meta.ID + "/" + token
+	if got := doc.Hooks["UserPromptSubmit"][0].Hooks[0].URL; got != wantURL {
+		t.Fatalf("hook url = %q, want %q", got, wantURL)
+	}
+
+	pane := m.paneCommand(s)
+	if !strings.Contains(pane, "--settings") || !strings.Contains(pane, path) {
+		t.Fatalf("pane command = %q, want --settings %q", pane, path)
+	}
+	for _, forbidden := range []string{"--bare", "--safe-mode", token} {
+		if strings.Contains(pane, forbidden) {
+			t.Errorf("pane command leaks or disables hooks: %q contains %q", pane, forbidden)
+		}
+	}
+
+	// A rewrite keeps the token: the running claude process may already have
+	// loaded the old file and would otherwise start sending an unknown token.
+	if again := m.ensureHookSettings(s); again != path {
+		t.Fatalf("second ensure returned %q, want %q", again, path)
+	}
+	if got := s.Meta().HookToken; got != token {
+		t.Fatalf("token changed across rewrites: %q -> %q", token, got)
+	}
+}
+
+// TestCloseRemovesHookSettings checks that closing a Session deletes the file
+// that holds its hook credential.
+func TestCloseRemovesHookSettings(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewManager(Options{
+		StateDir:    filepath.Join(dir, "state"),
+		SettingsDir: filepath.Join(dir, "settings"),
+		HookBaseURL: "http://127.0.0.1:4281",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := addSession(t, m, "closer", "/work", false, time.Now())
+	m.ensureHookSettings(s)
+	path := filepath.Join(dir, "settings", s.meta.ID+".json")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("settings file missing before close: %v", err)
+	}
+	if err := m.Close(context.Background(), s.meta.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("settings file still exists after close: %v", err)
+	}
+}
+
+// TestInfoReportsWorkspaceTrust checks the trust bit the page uses for the
+// "请先在终端接受信任" hint; the reader is injected so the test does not touch
+// the real ~/.claude.json.
+func TestInfoReportsWorkspaceTrust(t *testing.T) {
+	m, _ := newTestManager(t)
+	m.opts.TrustReader = func(cwd string) bool { return cwd == "/trusted/repo" }
+	trusted := addSession(t, m, "trusted", "/trusted/repo", false, time.Now())
+	untrusted := addSession(t, m, "untrusted", "/other", false, time.Now())
+
+	if !trusted.Info().Trusted {
+		t.Fatal("trusted Session reports trusted=false")
+	}
+	if untrusted.Info().Trusted {
+		t.Fatal("untrusted Session reports trusted=true")
+	}
+}

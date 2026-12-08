@@ -43,6 +43,10 @@ type Meta struct {
 	// TmuxName is the tmux session name, set only for an adopted Session whose
 	// tmux session is not cms_<ID>. Normal Sessions derive it from ID.
 	TmuxName string `json:"tmuxName,omitempty"`
+	// HookToken authenticates this Session's hook endpoint. It is persisted so
+	// that a service restart can rewrite the settings file with the same token;
+	// the running claude process may have loaded the old file already.
+	HookToken string `json:"hookToken,omitempty"`
 }
 
 // Info is the Session view returned by the HTTP API.
@@ -58,6 +62,9 @@ type Info struct {
 	Rows         int       `json:"rows"`
 	// Adopted marks an Adopted Session, which has no conversation to resume.
 	Adopted bool `json:"adopted,omitempty"`
+	// Trusted reports whether Claude Code has accepted the workspace trust
+	// dialog for Cwd. Hooks do not run before that, so the page explains it.
+	Trusted bool `json:"trusted"`
 }
 
 // Subscriber is one Attach.
@@ -90,6 +97,10 @@ type Session struct {
 	pipe       string
 
 	claudePath string
+	// settingsPath is the per-session hook settings file passed with
+	// --settings. It is empty until the file has been written (or when hooks
+	// are not configured), and then the pane command omits the flag.
+	settingsPath string
 	// resume starts claude with --resume instead of --session-id, continuing the
 	// existing conversation instead of starting an empty one.
 	resume bool
@@ -176,6 +187,9 @@ func (s *Session) prepareRestart(claudePath string, resume bool, ringSize int) {
 	}
 	s.resume = resume
 	s.claudePath = claudePath
+	// The path is rewritten before the new pane starts; do not carry a stale
+	// one from the previous process.
+	s.settingsPath = ""
 }
 
 // markDeadPane records an exit found at service start: the pane died while the
@@ -232,7 +246,6 @@ func (s *Session) abandonAdopted() {
 // Info returns the current Session view.
 func (s *Session) Info() Info {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	state := StateRunning
 	switch {
 	case s.exited:
@@ -254,6 +267,13 @@ func (s *Session) Info() Info {
 	if s.meta.ExitCode != nil {
 		code := *s.meta.ExitCode
 		info.ExitCode = &code
+	}
+	cwd := s.meta.Cwd
+	s.mu.Unlock()
+	// Trust lives in Claude's config, not in this Session: read it without the
+	// lock so a slow disk cannot block the list.
+	if s.mgr != nil {
+		info.Trusted = s.mgr.trust(cwd)
 	}
 	return info
 }

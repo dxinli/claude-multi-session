@@ -344,6 +344,7 @@ func (m *Manager) paneCommand(s *Session) string {
 	}
 	s.mu.Lock()
 	resume := s.resume
+	settingsPath := s.settingsPath
 	s.mu.Unlock()
-	return claude.PaneCommand(s.claudePath, s.meta.ClaudeSessionID, s.meta.Cwd, resume)
+	return claude.PaneCommand(s.claudePath, s.meta.ClaudeSessionID, s.meta.Cwd, resume, settingsPath)
 }

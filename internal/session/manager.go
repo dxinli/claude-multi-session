@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dxinli/claude-multi-session/internal/claude"
+	"github.com/dxinli/claude-multi-session/internal/hooks"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
 	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
@@ -59,6 +60,16 @@ type Options struct {
 	// ProjectsDir is where Claude Code writes transcripts. It defaults to
 	// ~/.claude/projects; tests point it at fixture directories.
 	ProjectsDir string
+	// HookBaseURL is the loopback service root the per-session hook settings
+	// point at, for example http://127.0.0.1:4281. Empty disables hook
+	// settings: the Session still runs, but without --settings.
+	HookBaseURL string
+	// SettingsDir is where per-session settings files are written. It
+	// defaults to <StateDir>/settings; tests inject a known directory.
+	SettingsDir string
+	// TrustReader reports whether Claude Code trusts a Working Directory.
+	// It defaults to reading ~/.claude.json; tests inject a map.
+	TrustReader func(cwd string) bool
 }
 
 // Manager owns all Sessions and their metadata.
@@ -108,6 +119,9 @@ func NewManager(opts Options) (*Manager, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(opts.StateDir, "pipes"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(settingsDirFor(opts), 0o700); err != nil {
 		return nil, err
 	}
 
@@ -180,6 +194,7 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 	s := newSession(m, meta)
 	s.claudePath = claudePath
 	s.ring = NewRing(m.opts.RingSize)
+	m.ensureHookSettings(s)
 
 	if err := m.startSession(ctx, s); err != nil {
 		s.cleanupFailed()
@@ -290,6 +305,7 @@ func (m *Manager) Restart(ctx context.Context, id string, resume bool) error {
 	s.waitAttach()
 
 	s.prepareRestart(claudePath, resume, m.opts.RingSize)
+	m.ensureHookSettings(s)
 	if err := m.startSession(ctx, s); err != nil {
 		// The old process is gone, so a failed start leaves the Session exited
 		// again with no exit code; the user can retry.
@@ -326,6 +342,7 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 	m.closing[id] = true
 	m.mu.Unlock()
 	s.close(ctx)
+	m.removeHookSettings(id)
 	m.mu.Lock()
 	delete(m.sessions, id)
 	delete(m.closing, id)
@@ -352,6 +369,72 @@ func (m *Manager) Get(id string) (*Session, bool) {
 	defer m.mu.Unlock()
 	s, ok := m.sessions[id]
 	return s, ok
+}
+
+// SetHookBaseURL changes the loopback root used by hook settings written from
+// now on. The main program sets it before serving; tests set it to the
+// httptest address once that is known.
+func (m *Manager) SetHookBaseURL(url string) {
+	m.mu.Lock()
+	m.opts.HookBaseURL = strings.TrimRight(url, "/")
+	m.mu.Unlock()
+}
+
+// settingsDirFor returns where a Manager with these Options writes settings.
+func settingsDirFor(opts Options) string {
+	if opts.SettingsDir != "" {
+		return opts.SettingsDir
+	}
+	return filepath.Join(opts.StateDir, "settings")
+}
+
+func (m *Manager) settingsDir() string {
+	return settingsDirFor(m.opts)
+}
+
+// trust reports whether Claude Code trusts cwd.
+func (m *Manager) trust(cwd string) bool {
+	if m.opts.TrustReader != nil {
+		return m.opts.TrustReader(cwd)
+	}
+	return hooks.WorkspaceTrusted(cwd)
+}
+
+// ensureHookSettings writes the Session's per-session settings file and makes
+// the pane command inject it. A failure is logged and the Session still starts
+// without --settings: hooks are fail-open (ADR-0006), not a precondition for
+// running claude.
+func (m *Manager) ensureHookSettings(s *Session) string {
+	baseURL := m.opts.HookBaseURL
+	if baseURL == "" {
+		return ""
+	}
+	s.mu.Lock()
+	id := s.meta.ID
+	if s.meta.HookToken == "" {
+		s.meta.HookToken = newID()
+	}
+	token := s.meta.HookToken
+	s.mu.Unlock()
+
+	path, err := hooks.WriteSettings(m.settingsDir(), id, baseURL, token)
+	if err != nil {
+		m.opts.Logger.Error("写入 hook settings 失败", "id", id, "err", err)
+		return ""
+	}
+	s.mu.Lock()
+	s.settingsPath = path
+	s.mu.Unlock()
+	return path
+}
+
+// removeHookSettings deletes a Session's settings file when the Session is
+// closed or pruned. The state directory is the only holder of the token.
+func (m *Manager) removeHookSettings(id string) {
+	err := os.Remove(filepath.Join(m.settingsDir(), id+".json"))
+	if err != nil && !os.IsNotExist(err) {
+		m.opts.Logger.Error("删除 hook settings 失败", "id", id, "err", err)
+	}
 }
 
 // Timeline reads a Session's Transcript and returns one render-ready page.
