@@ -65,6 +65,9 @@
 
   const sessionView = el('session-view');
   const hooksHintEl = el('hooks-hint');
+  const permissionShelf = el('permission-shelf');
+  const permissionCardsEl = el('permission-cards');
+  const permissionNoteEl = el('permission-note');
   const timelineEl = el('timeline');
   const timelineItemsEl = el('timeline-items');
   const timelineMoreEl = el('timeline-more');
@@ -130,6 +133,12 @@
   // expanded Tool Card would snap shut while the user is reading it.
   let toolOpenState = new Map();
   let thinkingOpenState = new Map();
+
+  // Permission cards waiting for this page's decision. The server is the
+  // source of truth; this list mirrors it so a reconnect or a 5-second refresh
+  // can rebuild the shelf.
+  let permissionCards = [];
+  let permissionNoteTimer = null;
 
   const drafts = new Map();
 
@@ -584,6 +593,8 @@
           currentSession = cur;
           updateHeader(cur);
           renderOverview();
+          // If a card is waiting but this page missed its event, restore it.
+          if (cur.activity === 'needs_you' && !permissionCards.length) loadPermissions(cur.id);
         }
       } else {
         renderOverview();
@@ -627,6 +638,7 @@
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
     renderHooksHint(s);
+    renderPermissions();
     updateDocumentTitle();
   }
 
@@ -664,6 +676,7 @@
     saveDraft();
     currentId = null;
     currentSession = null;
+    permissionCards = [];
     timelineSeq++;
     closeTerminal();
     disconnect();
@@ -691,6 +704,7 @@
       timelineSeq++;
       timelineItems = [];
       liveItems = [];
+      permissionCards = [];
       timelineBefore = 0;
       timelineHasMore = false;
       timelineOlderLoaded = false;
@@ -710,6 +724,7 @@
     renderTimeline();
     loadTimeline(false);
     connect(s.id);
+    loadPermissions(s.id);
     closeDrawer();
   }
 
@@ -1414,6 +1429,127 @@
     return wrap;
   }
 
+  // ---------- permission cards ----------
+
+  // setPermissionNote shows a transient result after a decision or a fail-open
+  // fallback. It never blocks the shelf, so a second card stays usable.
+  function setPermissionNote(text, isError) {
+    permissionNoteEl.textContent = text;
+    permissionNoteEl.classList.toggle('error', !!isError);
+    permissionNoteEl.classList.remove('hidden');
+    if (permissionNoteTimer) clearTimeout(permissionNoteTimer);
+    permissionNoteTimer = setTimeout(() => {
+      permissionNoteTimer = null;
+      permissionNoteEl.classList.add('hidden');
+    }, 4000);
+  }
+
+  function upsertPermissionCard(card) {
+    if (!card || !card.id) return;
+    const i = permissionCards.findIndex((c) => c.id === card.id);
+    if (i >= 0) permissionCards[i] = card;
+    else permissionCards.push(card);
+    renderPermissions();
+  }
+
+  function removePermissionCard(id) {
+    const before = permissionCards.length;
+    permissionCards = permissionCards.filter((c) => c.id !== id);
+    if (permissionCards.length !== before) renderPermissions();
+  }
+
+  function renderPermissions() {
+    const show = !!currentId && permissionCards.length > 0;
+    permissionShelf.classList.toggle('hidden', !show);
+    if (!show) {
+      permissionCardsEl.textContent = '';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const card of permissionCards) frag.appendChild(renderPermissionCard(card));
+    permissionCardsEl.textContent = '';
+    permissionCardsEl.appendChild(frag);
+  }
+
+  // renderPermissionCard displays the tool call in a form safe for phones.
+  // Everything is created with textContent: tool input is untrusted.
+  function renderPermissionCard(card) {
+    const node = make('article', 'permission-card');
+    const head = make('div', 'permission-head');
+    head.appendChild(make('span', 'permission-tool', (card.toolName || '工具') + ' 请求权限'));
+    if (card.permissionMode) head.appendChild(make('span', 'permission-mode', card.permissionMode));
+    node.appendChild(head);
+    node.appendChild(make('div', 'section-label', '工具输入'));
+    node.appendChild(preText(prettyJSON(card.toolInput === undefined ? {} : card.toolInput)));
+    const suggestions = card.permissionSuggestions || card.permission_suggestions;
+    if (suggestions && (!Array.isArray(suggestions) || suggestions.length)) {
+      const details = make('details', 'permission-suggestions');
+      details.appendChild(make('summary', 'section-label', '权限建议'));
+      details.appendChild(preText(prettyJSON(suggestions)));
+      node.appendChild(details);
+    }
+    const actions = make('div', 'permission-actions');
+    actions.appendChild(permissionButton('允许一次', 'primary', () => decidePermission(card.id, 'allow')));
+    actions.appendChild(permissionButton('拒绝', 'danger', () => decidePermission(card.id, 'deny')));
+    actions.appendChild(permissionButton('去终端处理', '', () => decidePermission(card.id, 'terminal')));
+    node.appendChild(actions);
+    return node;
+  }
+
+  function permissionButton(label, cls, handler) {
+    const button = make('button', cls || '', label);
+    button.type = 'button';
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  function decisionNote(decision) {
+    switch (decision) {
+      case 'allow': return '已在网页允许一次。';
+      case 'deny': return '已在网页拒绝。';
+      case 'terminal': return '已交给终端处理，请在终端确认权限弹窗。';
+      case 'timeout': return '等待网页审批超时，已回落到终端权限弹窗。';
+      default: return '权限请求已处理。';
+    }
+  }
+
+  async function decidePermission(id, decision) {
+    try {
+      await api('/api/permissions/' + encodeURIComponent(id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: decision })
+      });
+      removePermissionCard(id);
+      setPermissionNote(decisionNote(decision), decision === 'timeout');
+      if (decision === 'terminal') showTerminal();
+      await refreshSessions();
+    } catch (err) {
+      if (err.status === 404 || err.status === 409) {
+        removePermissionCard(id);
+        setPermissionNote('这张权限卡片已失效，请在终端确认权限。', true);
+        await refreshSessions();
+        return;
+      }
+      if (!handleAuthError(err)) setPermissionNote('处理权限失败：' + err.message, true);
+    }
+  }
+
+  // loadPermissions restores the shelf after a reload or a WebSocket gap.
+  async function loadPermissions(id) {
+    if (!id) return;
+    try {
+      const body = await api('/api/permissions?session=' + encodeURIComponent(id));
+      if (currentId !== id) return;
+      permissionCards = (body && body.cards) || [];
+      renderPermissions();
+    } catch (err) {
+      if (!handleAuthError(err) && currentId === id) {
+        setPermissionNote('读取权限卡片失败：' + err.message, true);
+      }
+    }
+  }
+
   // ---------- prompt box ----------
 
   function autoGrowPrompt() {
@@ -1745,6 +1881,8 @@
       let msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
       if (msg.type === 'hook') handleHookFrame(msg);
+      else if (msg.type === 'permission') handlePermissionFrame(msg);
+      else if (msg.type === 'permission_resolved') handlePermissionResolvedFrame(msg);
     };
 
     ws.onclose = () => {
@@ -1805,6 +1943,59 @@
     }
 
     if (prevActivity !== (s && s.activity)) {
+      renderSidebar();
+      renderOverview();
+      updateDocumentTitle();
+    }
+  }
+
+  // handlePermissionFrame shows a card as soon as Claude asks for approval. It
+  // also turns the Session's Activity to 需要你 for the sidebar and title.
+  function handlePermissionFrame(msg) {
+    if (!msg || !msg.card) return;
+    const sid = msg.sessionId;
+    const s = sessions.find((x) => x.id === sid);
+    if (s) {
+      if (msg.activity) s.activity = msg.activity;
+      s.hooksActive = true;
+    } else {
+      refreshSessions();
+    }
+    if (sid === currentId) {
+      if (currentSession && currentSession.id === sid) {
+        if (msg.activity) currentSession.activity = msg.activity;
+        currentSession.hooksActive = true;
+        updateHeader(currentSession);
+      }
+      upsertPermissionCard(msg.card);
+    }
+    if (s) {
+      renderSidebar();
+      renderOverview();
+      updateDocumentTitle();
+    }
+  }
+
+  // handlePermissionResolvedFrame removes a card resolved by another client,
+  // the terminal fallback, or the timeout.
+  function handlePermissionResolvedFrame(msg) {
+    if (!msg) return;
+    const sid = msg.sessionId;
+    const s = sessions.find((x) => x.id === sid);
+    if (s && msg.activity) s.activity = msg.activity;
+    if (sid === currentId) {
+      const wasPresent = permissionCards.some((c) => c.id === msg.cardId);
+      removePermissionCard(msg.cardId);
+      // The acting tab already showed its own note; avoid a duplicate.
+      if (wasPresent && msg.decision && msg.decision !== 'cancel') {
+        setPermissionNote(decisionNote(msg.decision), msg.decision === 'timeout');
+      }
+      if (currentSession && currentSession.id === sid && msg.activity) {
+        currentSession.activity = msg.activity;
+        updateHeader(currentSession);
+      }
+    }
+    if (s) {
       renderSidebar();
       renderOverview();
       updateDocumentTitle();
