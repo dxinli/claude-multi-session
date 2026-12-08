@@ -139,6 +139,9 @@
   // can rebuild the shelf.
   let permissionCards = [];
   let permissionNoteTimer = null;
+  // The shelf must stay visible for the transient result note even after the
+  // last card is gone; otherwise the note is hidden with the shelf.
+  let permissionNoteVisible = false;
 
   const drafts = new Map();
 
@@ -678,6 +681,7 @@
     currentId = null;
     currentSession = null;
     permissionCards = [];
+    clearPermissionNote();
     timelineSeq++;
     closeTerminal();
     disconnect();
@@ -706,6 +710,7 @@
       timelineItems = [];
       liveItems = [];
       permissionCards = [];
+      clearPermissionNote();
       timelineBefore = 0;
       timelineHasMore = false;
       timelineOlderLoaded = false;
@@ -1433,16 +1438,33 @@
   // ---------- permission cards ----------
 
   // setPermissionNote shows a transient result after a decision or a fail-open
-  // fallback. It never blocks the shelf, so a second card stays usable.
+  // fallback. It never blocks the shelf, so a second card stays usable, and it
+  // keeps the shelf visible when the last card has just been removed.
   function setPermissionNote(text, isError) {
     permissionNoteEl.textContent = text;
     permissionNoteEl.classList.toggle('error', !!isError);
     permissionNoteEl.classList.remove('hidden');
+    permissionNoteVisible = true;
+    renderPermissions();
     if (permissionNoteTimer) clearTimeout(permissionNoteTimer);
     permissionNoteTimer = setTimeout(() => {
       permissionNoteTimer = null;
+      permissionNoteVisible = false;
       permissionNoteEl.classList.add('hidden');
+      renderPermissions();
     }, 4000);
+  }
+
+  // clearPermissionNote drops a note when leaving the Session; a stale note
+  // must not keep the shelf open on the overview or another Session.
+  function clearPermissionNote() {
+    if (permissionNoteTimer) {
+      clearTimeout(permissionNoteTimer);
+      permissionNoteTimer = null;
+    }
+    permissionNoteVisible = false;
+    permissionNoteEl.classList.add('hidden');
+    permissionNoteEl.textContent = '';
   }
 
   function upsertPermissionCard(card) {
@@ -1461,7 +1483,8 @@
 
   function renderPermissions() {
     const untrusted = !!(currentSession && currentSession.trusted === false);
-    const show = !!currentId && (permissionCards.length > 0 || untrusted);
+    const show = !!currentId &&
+      (permissionCards.length > 0 || untrusted || permissionNoteVisible);
     permissionShelf.classList.toggle('hidden', !show);
     if (!show) {
       permissionCardsEl.textContent = '';
