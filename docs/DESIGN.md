@@ -222,7 +222,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - 每个托管 **Session** 在 Create、Restart 与启动对账（仅活着的托管会话）时写 `<stateDir>/settings/<Session ID>.json`，Close 与过期清理时删除。目录 0700、文件 0600，写入是临时文件 + rename。
 - settings 只包含 hooks：`SessionStart` 与 `PreToolUse` 用 `type:"command"` + `async:true` 的 curl（SessionStart 不支持 HTTP hook，且两者都不能阻塞 TUI）；`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 用 `type:"http"`，超时 5 秒（SessionEnd 1 秒）。`PermissionRequest` 也是 HTTP hook，但超时为 600 秒并带 `statusMessage:"等待网页审批…"`，因为它在网页审批期间有意阻塞 TUI。
 - pane 命令为 `--session-id/--resume <ClaudeSessionID> --settings <path>`；`--bare`、`--safe-mode` 会关闭 hooks，永不使用。hook token 在 URL 路径，不在 argv；token 持久化在 `sessions.json`，服务重启后重写同一份 settings，运行中的 pane 仍然认得。
-- hook 端点只接受 loopback `RemoteAddr`：页面监听仍是 `0.0.0.0`，但 tailnet 调用即使拿到 token 也得到 403。
+- hook 端点只接受 loopback `RemoteAddr`：页面服务仍是单个监听在 `0.0.0.0` 的 listener，没有第二个 listener；它实际上只对本机可用，tailnet 调用即使拿到 token 也得到 403。
 - 事件落到内存：`PreToolUse` 建/更新 running **Tool Card**（按 `tool_use_id`），`PostToolUse`/`PostToolUseFailure` 更新同一卡片；`UserPromptSubmit` 镜像 prompt；`SessionStart`/`UserPromptSubmit` 置 **Activity** 为 `running`，`Stop`/`SubagentStop`/`SessionEnd` 置 `done`。工具事件只更新卡片，不碰 **Activity**：`PreToolUse` 是异步 command hook，可能晚于结果或 Stop 到达，不能把 `ok`/`error` 或“完成”改回去。`needs_you` 由 PermissionRequest 设置，工具事件也不会清除它。
 - **权限卡片**：hook 端点收到 `PermissionRequest` 时先校验 payload 的 `session_id` 等于该托管 Session 的 **Claude Session ID**（否则 400），再把卡片放进内存 registry、置 **Activity** 为 `needs_you`、通过 `/api/events` 广播 `permission` 帧，并阻塞该 HTTP hook。`PermissionRequest` 没有 `tool_use_id`，卡片 ID 取 `session_id + tool_name + tool_input` 的短哈希；同一形状的卡片同时挂起时加 `-2`、`-3` 后缀，避免互相覆盖。卡片带 `sessionId`、`claudeSessionId`、`toolName`、`toolInput`、`permissionSuggestions`、`permissionMode`、`cwd`、`createdAt`。
 - 网页 `allow` 返回 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`；`deny` 同形状并带 `message`。此时 TUI 不再弹原生权限窗。`terminal`（去终端处理）、超时（默认 600 秒，测试可缩短）、hook 请求被取消都返回 200 与 `{}`，即“无决定”，TUI 回落到原生弹窗（fail-open）。服务关闭时挂起卡片同样以无决定结束，避免优雅关闭等待超时。
@@ -343,7 +343,9 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 | 重复创建 | Session 名唯一；冲突时加后缀。 |
 | `claude` 路径错误 | 创建失败，错误中包含解析后的路径；不遗留 tmux 会话。 |
 | 权限等待超时 | 600 秒后 hook 返回 `{}`，卡片移除，TUI 显示原生权限弹窗；页面收到 `permission_resolved`（`timeout`）。 |
-| 权限请求时页面关闭/断线 | 请求上下文结束时 hook 立即返回 `{}`，卡片移除，回落到原生弹窗；重新打开页面的会话不再显示该卡片。 |
+| 权限请求时页面关闭/断线 | hook **不会**立即返回：它等待的是 hook HTTP 请求的上下文与 600 秒超时，不是页面事件 WS 的生命周期。关闭页面后请求继续等待，直到网页决定或超时，超时后返回 `{}` 并回落到原生弹窗。重新打开或另一个页面仍可从 `GET /api/permissions` 的挂起卡片继续作答。 |
+| 会话结束（`SessionEnd`） | 该 Session 的挂起权限卡片全部以 `cancel` 结束，阻塞中的 hook 返回 `{}`，Activity 保持 `done`。 |
+| 服务关闭（Shutdown） | 所有挂起卡片以 `cancel` 结束，hook 返回 `{}`，优雅关闭不等待 600 秒超时。 |
 | hook 服务不可达 | Claude 的连接失败或超时让它直接回落原生权限弹窗；服务恢复后下一次请求重新生成卡片。 |
 
 ## 15. 测试
