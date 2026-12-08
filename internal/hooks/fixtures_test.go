@@ -46,6 +46,28 @@ func TestFixturePayloadsMatchTheDocumentedSchema(t *testing.T) {
 				t.Fatalf("result = %q (truncated=%v)", text, truncated)
 			}
 		}},
+		{"permission_request.json", "PermissionRequest", func(t *testing.T, ev Event) {
+			// This event has no tool_use_id; the card ID is derived from the
+			// session, tool name and input.
+			if ev.ToolUseID != "" {
+				t.Fatalf("PermissionRequest has a tool_use_id: %q", ev.ToolUseID)
+			}
+			if ev.ToolName != "Bash" || ev.PermissionMode != "default" {
+				t.Fatalf("PermissionRequest = %+v", ev)
+			}
+			var input struct{ Command string }
+			if err := json.Unmarshal(ev.ToolInput, &input); err != nil || input.Command != "go test ./..." {
+				t.Fatalf("tool_input = %s (%v)", ev.ToolInput, err)
+			}
+			var suggestions []struct {
+				Type  string   `json:"type"`
+				Rules []string `json:"rules"`
+			}
+			if err := json.Unmarshal(ev.PermissionSuggestions, &suggestions); err != nil ||
+				len(suggestions) != 1 || len(suggestions[0].Rules) != 1 {
+				t.Fatalf("permission_suggestions = %s (%v)", ev.PermissionSuggestions, err)
+			}
+		}},
 		{"post_tool_use_failure.json", "PostToolUseFailure", func(t *testing.T, ev Event) {
 			if ev.Error == "" {
 				t.Fatal("failure payload lost the error")

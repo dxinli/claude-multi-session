@@ -92,16 +92,17 @@ claude update
 - 顶栏终端按钮打开 **Terminal pane**（默认收起，手机全屏）。终端内可搜索输出、使用屏幕按键栏；关闭终端不影响会话，Prompt Box 仍可用。
 - Transcript 暂时缺失或会话是收养会话（没有 **Claude Session ID**）时，Timeline 显示“暂无时间线”与原因，不是错误页。
 - 托管会话还会通过 hooks 推送实时事件：工具调用在 Transcript 写入前就出现在 Timeline，`Stop`/`SubagentStop` 后状态显示“完成”；侧栏/总览徽标与浏览器标题也会跟着更新。Transcript 每 5 秒的刷新仍是最终对账，重复项按 `tool_use_id` 与 prompt 文本去重。
-- 若 Timeline 顶部提示“请先在终端接受信任”，说明该 Working Directory 还没有接受 Claude 的 workspace trust 对话框；hooks 在信任前不会运行。打开终端接受后，下一次事件会自动生效。服务不会写全局配置。
+- 需要审批时，Timeline 上方出现**权限卡片**：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。
+- 若 Timeline 顶部或权限货架提示“尚未接受 workspace trust”，说明该 Working Directory 还没有接受 Claude 的信任对话框；hooks 与权限卡片在信任前都不会运行。打开终端接受后，下一次事件会自动生效。服务不会写全局配置。
 
 ## hooks 实时事件与信任
 
 每个托管 **Session** 启动时都带 `--settings <stateDir>/settings/<Session ID>.json`（0600），指向本机 `http://127.0.0.1:<port>/api/hooks/<Session ID>/<token>`。这份文件只增加 hooks，与用户自己的 hooks 合并；token 在文件里，不在命令行。
 
-- `SessionStart`、`PreToolUse` 用异步 command hook（curl），不阻塞 TUI；其余事件用短超时 HTTP hook。
+- `SessionStart`、`PreToolUse` 用异步 command hook（curl），不阻塞 TUI；其余事件用短超时 HTTP hook。`PermissionRequest` 例外：HTTP hook 超时 600 秒并显示 `等待网页审批…`，在网页决定前有意阻塞 TUI。
 - hook 端点只接受 loopback 来源，并做 per-session token 常量时间比较。tailnet 客户端即使访问到端口也进不来。
-- `liveItems`、**Activity**（运行中/需要你/完成）只存在内存中；服务重启后清空，下一次 hook 事件重建。历史仍以 Transcript 为准。
-- 需要你（等待权限）由 #25 的 PermissionRequest 卡片设置；本版本只定义并显示该状态，权限仍回落到终端。
+- `liveItems`、**Activity**（运行中/需要你/完成）与待审批卡片只存在内存中；服务重启后清空，下一次 hook 事件重建。历史仍以 Transcript 为准。
+- 权限卡片：网页「允许一次」或「拒绝」会直接回答 hook，TUI 不再弹原生权限窗；「去终端处理」、600 秒超时、页面断线或服务不可达都会返回“无决定”，回落到终端原生弹窗（fail-open）。当前不提供“允许并记住规则”，也没有 per-session 严格模式。
 - 服务不可达或 settings 写入失败时 fail-open：会话照常运行，页面提示去终端处理。
 
 ### 手工验收 hooks
@@ -112,9 +113,23 @@ claude update
 2. 确认 `/tmp/cms-accept/settings/<Session ID>.json` 存在且权限为 `600`，内容里的 URL 带该会话 ID 与 token；`tmux -L cms_accept display-message -t cms_<id> -p '#{pane_start_command}'` 应能看到 `--settings`。
 3. 在 Prompt Box 发送 prompt。Transcript 尚未写入时，Tool Card 应已经以“运行中”出现，随后变成完成/失败；`Stop` 后侧栏与标题显示“完成”，重新发 prompt 后回到运行中。
 4. 打开终端查看 `/status` 或重启会话，确认 `SessionStart` 已让“等待 hooks 事件”提示消失；服务重启后 tmux 会话仍在，收到下一条事件后状态恢复（内存状态不持久）。
-5. 新建一个未在 `~/.claude.json` 中信任的目录的 **Session**：TUI 停在信任对话框，Timeline 顶部显示“请先在终端接受信任”。在终端接受后，发送 prompt 应恢复实时事件，且全局配置没有被服务改写。
+5. 新建一个未在 `~/.claude.json` 中信任的目录的 **Session**：TUI 停在信任对话框，权限货架显示“权限卡片与 hooks 实时事件暂不可用，请在终端处理”。在终端接受后，发送 prompt 应恢复实时事件，且全局配置没有被服务改写。
 
 验收结束后 `tmux -L cms_accept kill-server`，删除 `/tmp/cms-accept`。
+
+### 手工验收权限卡片
+
+自动化测试用 fixture payload 驱动 hook 端点，不启动真实 `claude`。真实权限弹窗按下面步骤手工验收（同样建议用隔离实例）：
+
+1. 确认 settings 文件里存在 `PermissionRequest` HTTP hook：`url` 指向本机 `/api/hooks/...`，`timeout` 为 `600`，`statusMessage` 为“等待网页审批…”。
+2. 新建已信任目录的 **Session**，在 Prompt Box 让 Claude 调用一个会触发审批的工具（例如 Bash 执行一条不在允许列表里的命令）。TUI spinner 应显示“等待网页审批…”，网页出现权限卡片，侧栏与标题显示“需要你”；此时 TUI 不应同时弹出原生权限窗。
+3. 点「允许一次」：卡片消失并短暂提示“已在网页允许一次”，命令继续执行，TUI 不再补弹权限窗。
+4. 再触发一次并点「拒绝」：卡片消失，TUI 把拒绝结果返回给模型；同样不出现原生弹窗。
+5. 再触发一次并点「去终端处理」：卡片消失，终端 pane 自动打开，原生权限弹窗可见；在终端里选择后会话继续。
+6. 触发权限后刷新页面或换一台设备选中该会话：挂起卡片应重新出现；只点一次决定，另一个页面通过事件帧同步移除卡片。
+7. 触发权限后让卡片一直等待超过 600 秒（或临时缩短超时），hook 返回无决定，卡片移除，TUI 显示原生弹窗。
+8. 触发权限后停止服务：Claude 的连接失败/超时后回落到原生弹窗；重启服务后页面不再显示该卡片。
+9. 在未信任目录重复第 2 步：不会出现卡片，权限货架说明卡片不可用，接受信任并重启会话后才恢复。
 
 ## 验收真实 TUI
 
@@ -127,6 +142,7 @@ claude update
 5. 调整浏览器窗口大小，终端尺寸跟随；刷新页面后终端 **Replay** 仍显示 TUI。手机布局另见下一节。
 6. 在 TUI 里输入 `/exit` 退出 `claude`。总览与侧栏应显示“已退出 · 退出码 N”，Timeline 保留 Transcript 里的历史。
 7. 点“重启”：TUI 回来，`claude` 通过 `--resume` 接着原对话。再退出，点“新对话”并确认：从空对话开始。
+8. 触发一次权限请求，按「手工验收权限卡片」确认网页卡片、允许/拒绝、去终端处理与超时回落。
 
 ## 手机布局与外观设置
 
@@ -164,7 +180,7 @@ claude update
 - Timeline 读取 `<projectsDir>/<encoded-cwd>/<claude-session-id>.jsonl`。`projectsDir` 默认 `~/.claude/projects`，可在 `config.json` 覆盖；手工验收时也可指向独立的 fixture 目录。
 - 编码规则是 cwd 中每个非 `[A-Za-z0-9]` 的 UTF-16 code unit 变成 `-`，不可逆；不要从目录名反推 cwd。
 - 网页不请求外部网络：xterm 5.5.0、addon-fit 0.10.0、addon-search 0.15.0、marked 12.0.2、DOMPurify 3.1.6 都内嵌在二进制里，版本与 sha256 记录在 `web/vendor/*/VERSION`。
-- Timeline 的实时部分来自 hooks，历史与重连来自 Transcript。权限卡片（等待你批准/拒绝）由 #25 接入；当前权限结果只来自 Transcript 或终端原生弹窗。
+- Timeline 的实时部分来自 hooks，历史与重连来自 Transcript。权限卡片由 PermissionRequest hook 驱动：网页允许/拒绝时结果直接回给 hook；去终端、超时或服务不可达时回落原生弹窗。权限历史仍以 Transcript 与终端为准。
 
 ## 日志与状态
 
