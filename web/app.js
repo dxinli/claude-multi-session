@@ -644,7 +644,8 @@
 
   // renderHooksHint explains why realtime events may be missing. Hooks do not
   // run before the workspace trust dialog is accepted, and a Session started
-  // before hooks were configured has no settings to run.
+  // before hooks were configured has no settings to run. The untrusted case is
+  // explained by the permission shelf instead, which also names approval cards.
   function renderHooksHint(s) {
     if (!s || s.state === 'exited' || s.adopted) {
       hooksHintEl.classList.add('hidden');
@@ -653,7 +654,7 @@
     }
     let text = '';
     if (s.trusted === false) {
-      text = '请先在终端接受信任，hooks 实时事件暂不可用。';
+      text = '';
     } else if (!s.hooksActive) {
       text = '等待 hooks 事件；若一直没有，重启会话后生效。';
     }
@@ -1459,13 +1460,21 @@
   }
 
   function renderPermissions() {
-    const show = !!currentId && permissionCards.length > 0;
+    const untrusted = !!(currentSession && currentSession.trusted === false);
+    const show = !!currentId && (permissionCards.length > 0 || untrusted);
     permissionShelf.classList.toggle('hidden', !show);
     if (!show) {
       permissionCardsEl.textContent = '';
       return;
     }
     const frag = document.createDocumentFragment();
+    // Hooks do not run before workspace trust is accepted, so no card can
+    // arrive here. Say what that means and send the user to the terminal.
+    if (untrusted) {
+      frag.appendChild(make('p', 'permission-trust',
+        '该工作目录尚未接受 workspace trust：权限卡片与 hooks 实时事件暂不可用。' +
+        '请打开终端接受信任，并在终端处理权限弹窗。'));
+    }
     for (const card of permissionCards) frag.appendChild(renderPermissionCard(card));
     permissionCardsEl.textContent = '';
     permissionCardsEl.appendChild(frag);
