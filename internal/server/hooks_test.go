@@ -220,9 +220,14 @@ func TestHookEndpointDrivesActivityAndLiveTimeline(t *testing.T) {
 	if a, _ := activity(t); a != session.ActivityDone {
 		t.Fatalf("activity after Stop = %q, want done", a)
 	}
+	// PreToolUse is async and can arrive after Stop; it must not clear 完成.
 	post(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_use_id": "toolu_2"})
+	if a, _ := activity(t); a != session.ActivityDone {
+		t.Fatalf("activity after a late PreToolUse = %q, want done", a)
+	}
+	post(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "继续"})
 	if a, _ := activity(t); a != session.ActivityRunning {
-		t.Fatalf("activity after the next tool = %q, want running", a)
+		t.Fatalf("activity after the next prompt = %q, want running", a)
 	}
 	post(t, map[string]any{"hook_event_name": "SessionEnd", "reason": "exit"})
 	if a, _ := activity(t); a != session.ActivityDone {

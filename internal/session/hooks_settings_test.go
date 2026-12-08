@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dxinli/claude-multi-session/internal/hooks"
+	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
 
 // TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt covers the per-session
@@ -153,13 +155,79 @@ func TestActivityTransitionsAndNeedsYouHookPoint(t *testing.T) {
 	if got := s.ApplyHook(hooks.Event{Kind: "Stop"}); got != ActivityDone {
 		t.Fatalf("after Stop activity = %q, want done", got)
 	}
-	if got := s.ApplyHook(hooks.Event{Kind: "PreToolUse", ToolName: "Bash", ToolUseID: "t1"}); got != ActivityRunning {
-		t.Fatalf("after PreToolUse activity = %q, want running (clears done)", got)
+	// A late async PreToolUse must not turn 完成 back into 运行中.
+	if got := s.ApplyHook(hooks.Event{Kind: "PreToolUse", ToolName: "Bash", ToolUseID: "t1"}); got != ActivityDone {
+		t.Fatalf("after PreToolUse activity = %q, want done left untouched", got)
+	}
+	// Unknown events cannot clear done either.
+	if got := s.ApplyHook(hooks.Event{Kind: "SomeFutureEvent"}); got != ActivityDone {
+		t.Fatalf("after an unknown event activity = %q, want done", got)
 	}
 
 	// #25's PermissionRequest hook sets needs_you through this setter.
 	s.SetActivity(ActivityNeedsYou)
 	if got := s.Info().Activity; got != ActivityNeedsYou {
 		t.Fatalf("activity = %q, want needs_you", got)
+	}
+}
+
+// TestLatePreToolUseDoesNotDowngradeToolCard checks the async-hook ordering:
+// PreToolUse may arrive after PostToolUse. It may enrich the card's name/input
+// but must not replace ok/error with running.
+func TestLatePreToolUseDoesNotDowngradeToolCard(t *testing.T) {
+	m, _ := newTestManager(t)
+	s := &Session{meta: Meta{ID: newID(), Cwd: "/work"}, mgr: m}
+
+	s.ApplyHook(hooks.Event{Kind: "UserPromptSubmit", Prompt: "hi"})
+	s.ApplyHook(hooks.Event{
+		Kind: "PostToolUse", ToolName: "Bash", ToolUseID: "t1",
+		ToolResponse: json.RawMessage(`{"stdout":"done\n"}`),
+	})
+
+	find := func() transcript.Item {
+		for _, it := range s.LiveItems() {
+			if it.ID == "t1" {
+				return it
+			}
+		}
+		t.Fatal("tool t1 missing from live items")
+		return transcript.Item{}
+	}
+	first := find()
+	if first.Status != "ok" || !strings.Contains(first.Result, "done") {
+		t.Fatalf("card after PostToolUse = %+v", first)
+	}
+
+	s.ApplyHook(hooks.Event{
+		Kind: "PreToolUse", ToolName: "Bash", ToolUseID: "t1",
+		ToolInput: json.RawMessage(`{"command":"echo done"}`),
+	})
+	late := find()
+	if late.Status != "ok" || !strings.Contains(late.Result, "done") {
+		t.Fatalf("late PreToolUse downgraded the card: %+v", late)
+	}
+	if len(late.Input) == 0 {
+		t.Fatal("late PreToolUse did not merge the input")
+	}
+}
+
+// TestLiveItemsAreCapped keeps a long-lived Session's memory and Timeline
+// payload bounded: only the newest maxLiveItems entries survive.
+func TestLiveItemsAreCapped(t *testing.T) {
+	m, _ := newTestManager(t)
+	s := &Session{meta: Meta{ID: newID(), Cwd: "/work"}, mgr: m}
+	total := maxLiveItems + 5
+	for i := 0; i < total; i++ {
+		s.ApplyHook(hooks.Event{Kind: "UserPromptSubmit", Prompt: fmt.Sprintf("p%d", i)})
+	}
+	items := s.LiveItems()
+	if len(items) != maxLiveItems {
+		t.Fatalf("live items = %d, want capped at %d", len(items), maxLiveItems)
+	}
+	if items[0].Text != "p5" {
+		t.Fatalf("oldest kept item = %q, want p5", items[0].Text)
+	}
+	if last := items[len(items)-1].Text; last != fmt.Sprintf("p%d", total-1) {
+		t.Fatalf("newest item = %q", last)
 	}
 }

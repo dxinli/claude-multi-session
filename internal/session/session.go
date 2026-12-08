@@ -224,15 +224,14 @@ func (s *Session) ApplyHook(ev hooks.Event) Activity {
 			})
 		}
 	case "PreToolUse":
-		s.activity = ActivityRunning
-		result, truncated := "", false
-		s.upsertToolLocked(ev, "running", result, truncated)
+		// Tool events only update the card. They must not set the Activity:
+		// PreToolUse is an async command hook and can arrive after
+		// PostToolUse or Stop, which would undo 完成/需要你.
+		s.upsertToolLocked(ev, "running", "", false)
 	case "PostToolUse":
-		s.activity = ActivityRunning
 		result, truncated := ev.ResultText()
 		s.upsertToolLocked(ev, "ok", result, truncated)
 	case "PostToolUseFailure":
-		s.activity = ActivityRunning
 		result, truncated := ev.ResultText()
 		s.upsertToolLocked(ev, "error", result, truncated)
 	case "Stop", "SubagentStop":
@@ -254,6 +253,7 @@ func (s *Session) ApplyHook(ev hooks.Event) Activity {
 		// Unknown events still prove hooks are active; leave the Activity as it
 		// was rather than guessing.
 	}
+	s.trimLiveItemsLocked()
 	return s.activity
 }
 
@@ -262,7 +262,9 @@ func (s *Session) appendLiveLocked(item transcript.Item) {
 }
 
 // upsertToolLocked updates a live Tool Card by tool_use_id, or appends one.
-// The Transcript later replaces it through MergeLive.
+// The Transcript later replaces it through MergeLive. A late async PreToolUse
+// may arrive after the result, so a running status never downgrades an ok/error
+// card; name/input are still merged.
 func (s *Session) upsertToolLocked(ev hooks.Event, status, result string, truncated bool) {
 	for i := range s.liveItems {
 		it := &s.liveItems[i]
@@ -275,11 +277,13 @@ func (s *Session) upsertToolLocked(ev hooks.Event, status, result string, trunca
 		if len(ev.ToolInput) > 0 {
 			it.Input = ev.ToolInput
 		}
-		it.Status = status
-		if result != "" {
-			it.Result = result
+		if toolStatusRank(status) >= toolStatusRank(it.Status) {
+			it.Status = status
+			if result != "" {
+				it.Result = result
+			}
+			it.Truncated = it.Truncated || truncated
 		}
-		it.Truncated = it.Truncated || truncated
 		return
 	}
 	s.liveItems = append(s.liveItems, transcript.Item{
@@ -293,6 +297,34 @@ func (s *Session) upsertToolLocked(ev hooks.Event, status, result string, trunca
 		Offset:    s.nextLiveOffsetLocked(),
 		Timestamp: nowTimestamp(),
 	})
+}
+
+// toolStatusRank orders tool card states so a running event cannot reopen a
+// completed or failed card.
+func toolStatusRank(status string) int {
+	switch status {
+	case "ok", "error":
+		return 2
+	case "running":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// maxLiveItems bounds the per-Session live Timeline. Items are reconciled
+// against the Transcript on the next poll; keeping only the newest events keeps
+// memory and /timeline responses bounded for a long-lived Session.
+const maxLiveItems = 200
+
+func (s *Session) trimLiveItemsLocked() {
+	extra := len(s.liveItems) - maxLiveItems
+	if extra <= 0 {
+		return
+	}
+	kept := make([]transcript.Item, maxLiveItems)
+	copy(kept, s.liveItems[extra:])
+	s.liveItems = kept
 }
 
 // nextLiveOffsetLocked returns a monotonically increasing offset that sorts

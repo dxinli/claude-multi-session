@@ -279,7 +279,8 @@ func isFile(path string) bool {
 // Everything else is returned in extra, ordered by Offset. history is not
 // mutated.
 func MergeLive(history, live []Item) (items []Item, extra []Item) {
-	items = append([]Item(nil), history...)
+	// Keep the API's "items": [] shape when history is empty.
+	items = append([]Item{}, history...)
 	byTool := make(map[string]int, len(items))
 	userText := make(map[string]bool)
 	for i := range items {
