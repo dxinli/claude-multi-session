@@ -47,6 +47,8 @@ type Server struct {
 	web fs.FS
 	log *slog.Logger
 	mux *http.ServeMux
+	// hub fans hook events out to the page's /api/events connections.
+	hub *eventHub
 
 	ln  net.Listener
 	srv *http.Server
@@ -58,7 +60,7 @@ type Server struct {
 
 // New wires the routes.
 func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logger) *Server {
-	s := &Server{cfg: cfg, mgr: mgr, web: web, log: logger, mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, mgr: mgr, web: web, log: logger, mux: http.NewServeMux(), hub: newEventHub()}
 
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
 	// Hook callbacks authenticate with the per-session token in the path, not
@@ -75,6 +77,7 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("GET /api/claude", s.auth(http.HandlerFunc(s.handleClaudeInfo)))
 	s.mux.Handle("POST /api/claude/update", s.auth(http.HandlerFunc(s.handleClaudeUpdate)))
 	s.mux.Handle("GET /api/ws", s.auth(http.HandlerFunc(s.handleWS)))
+	s.mux.Handle("GET /api/events", s.auth(http.HandlerFunc(s.handleEvents)))
 	s.mux.Handle("GET /", noCache(http.FileServer(http.FS(web))))
 	return s
 }
@@ -319,7 +322,8 @@ func (s *Server) handleHook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "hook payload 无效: "+err.Error())
 		return
 	}
-	sess.ApplyHook(ev)
+	activity := sess.ApplyHook(ev)
+	s.broadcastHook(r.PathValue("session"), ev, activity)
 	w.WriteHeader(http.StatusNoContent)
 }
 
