@@ -186,13 +186,6 @@ func (s *Session) SetActivity(a Activity) {
 	s.mu.Unlock()
 }
 
-// HooksActive reports whether any hook event has reached this Session.
-func (s *Session) HooksActive() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.hooksActive
-}
-
 // LiveItems returns a copy of the hook-derived Timeline items that have not
 // been reconciled against the Transcript yet.
 func (s *Session) LiveItems() []transcript.Item {

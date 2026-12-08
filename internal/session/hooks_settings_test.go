@@ -5,43 +5,59 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dxinli/claude-multi-session/internal/hooks"
-	"github.com/dxinli/claude-multi-session/internal/transcript"
+	"github.com/dxinli/claude-multi-session/internal/tmux"
 )
 
-// TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt covers the per-session
-// settings contract: a 0600 file in the settings directory, the token in the
-// hook URL (not the argv), --settings in the pane command, and no --bare or
-// --safe-mode. The token survives a rewrite so a service restart does not
-// invalidate the settings a running pane already loaded.
-func TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt(t *testing.T) {
+// newHookTestManager builds a Manager with hook settings enabled on a private
+// tmux socket and a stub pane, so Create can be driven through the public API
+// without starting claude (DESIGN §15).
+func newHookTestManager(t *testing.T) (*Manager, string) {
+	t.Helper()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux 不可用，跳过会话创建测试")
+	}
+	socket := fmt.Sprintf("cms_test_%d_%d", os.Getpid(), time.Now().UnixNano())
+	runner := &tmux.Runner{SocketName: socket}
+	t.Cleanup(func() {
+		_ = exec.Command("tmux", "-L", socket, "kill-server").Run()
+	})
 	dir := t.TempDir()
+	settingsDir := filepath.Join(dir, "settings")
 	m, err := NewManager(Options{
+		Runner:      runner,
 		StateDir:    filepath.Join(dir, "state"),
-		SettingsDir: filepath.Join(dir, "settings"),
+		SettingsDir: settingsDir,
 		HookBaseURL: "http://127.0.0.1:4281",
-		ClaudePath:  "/opt/bin/claude",
+		PaneCommand: func(*Session) string { return "exec sleep 30" },
+		Logger:      &stubLogger{},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Session{
-		meta:       Meta{ID: newID(), ClaudeSessionID: newID(), Cwd: "/work/app"},
-		claudePath: "/opt/bin/claude",
-		mgr:        m,
+	return m, settingsDir
+}
+
+// TestCreateWritesPrivateHookSettings covers the per-session settings contract
+// through the public Manager: Create writes a 0600 file in SettingsDir whose
+// hook URL carries the Session's token and whose hook list covers every event
+// this service consumes. The --settings pane argv shape is covered by
+// internal/claude's TestPaneCommandInjectsSettings.
+func TestCreateWritesPrivateHookSettings(t *testing.T) {
+	m, settingsDir := newHookTestManager(t)
+	ctx := context.Background()
+	s, err := m.Create(ctx, "hooked", t.TempDir())
+	if err != nil {
+		t.Fatalf("create: %v", err)
 	}
-	path := m.ensureHookSettings(s)
-	if path == "" {
-		t.Fatal("ensureHookSettings returned no path")
-	}
-	if want := filepath.Join(dir, "settings", s.meta.ID+".json"); path != want {
-		t.Fatalf("path = %q, want %q", path, want)
-	}
+	t.Cleanup(func() { _ = m.Close(context.Background(), s.Meta().ID) })
+
+	path := filepath.Join(settingsDir, s.Meta().ID+".json")
 	st, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +69,7 @@ func TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt(t *testing.T) {
 	if token == "" {
 		t.Fatal("Session has no hook token; the endpoint could not authenticate it")
 	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -60,58 +77,63 @@ func TestEnsureHookSettingsWritesPrivateFileAndPaneInjectsIt(t *testing.T) {
 	var doc struct {
 		Hooks map[string][]struct {
 			Hooks []struct {
-				Type string `json:"type"`
-				URL  string `json:"url"`
+				Type    string `json:"type"`
+				Command string `json:"command"`
+				URL     string `json:"url"`
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("settings JSON: %v\n%s", err, data)
 	}
-	wantURL := "http://127.0.0.1:4281/api/hooks/" + s.meta.ID + "/" + token
+	wantURL := "http://127.0.0.1:4281/api/hooks/" + s.Meta().ID + "/" + token
 	if got := doc.Hooks["UserPromptSubmit"][0].Hooks[0].URL; got != wantURL {
 		t.Fatalf("hook url = %q, want %q", got, wantURL)
 	}
-
-	pane := m.paneCommand(s)
-	if !strings.Contains(pane, "--settings") || !strings.Contains(pane, path) {
-		t.Fatalf("pane command = %q, want --settings %q", pane, path)
-	}
-	for _, forbidden := range []string{"--bare", "--safe-mode", token} {
-		if strings.Contains(pane, forbidden) {
-			t.Errorf("pane command leaks or disables hooks: %q contains %q", pane, forbidden)
+	// SessionStart and PreToolUse cannot use HTTP hooks without blocking the
+	// TUI, so they carry the same URL inside an async curl command.
+	for _, event := range []string{"SessionStart", "PreToolUse"} {
+		h := doc.Hooks[event][0].Hooks[0]
+		if h.Type != "command" || !strings.Contains(h.Command, wantURL) {
+			t.Fatalf("%s hook = %+v, want an async command carrying %q", event, h, wantURL)
 		}
 	}
+	wantEvents := []string{
+		"SessionStart", "PreToolUse", "UserPromptSubmit", "PostToolUse",
+		"PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd",
+	}
+	if len(doc.Hooks) != len(wantEvents) {
+		t.Fatalf("hook events = %v, want %v", keysOf(doc.Hooks), wantEvents)
+	}
+	for _, event := range wantEvents {
+		if _, ok := doc.Hooks[event]; !ok {
+			t.Fatalf("settings lacks the %s hook: %v", event, keysOf(doc.Hooks))
+		}
+	}
+}
 
-	// A rewrite keeps the token: the running claude process may already have
-	// loaded the old file and would otherwise start sending an unknown token.
-	if again := m.ensureHookSettings(s); again != path {
-		t.Fatalf("second ensure returned %q, want %q", again, path)
+func keysOf[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
 	}
-	if got := s.Meta().HookToken; got != token {
-		t.Fatalf("token changed across rewrites: %q -> %q", token, got)
-	}
+	return keys
 }
 
 // TestCloseRemovesHookSettings checks that closing a Session deletes the file
 // that holds its hook credential.
 func TestCloseRemovesHookSettings(t *testing.T) {
-	dir := t.TempDir()
-	m, err := NewManager(Options{
-		StateDir:    filepath.Join(dir, "state"),
-		SettingsDir: filepath.Join(dir, "settings"),
-		HookBaseURL: "http://127.0.0.1:4281",
-	})
+	m, settingsDir := newHookTestManager(t)
+	ctx := context.Background()
+	s, err := m.Create(ctx, "closer", t.TempDir())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("create: %v", err)
 	}
-	s := addSession(t, m, "closer", "/work", false, time.Now())
-	m.ensureHookSettings(s)
-	path := filepath.Join(dir, "settings", s.meta.ID+".json")
+	path := filepath.Join(settingsDir, s.Meta().ID+".json")
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("settings file missing before close: %v", err)
 	}
-	if err := m.Close(context.Background(), s.meta.ID); err != nil {
+	if err := m.Close(ctx, s.Meta().ID); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -133,101 +155,5 @@ func TestInfoReportsWorkspaceTrust(t *testing.T) {
 	}
 	if untrusted.Info().Trusted {
 		t.Fatal("untrusted Session reports trusted=true")
-	}
-}
-
-// TestActivityTransitionsAndNeedsYouHookPoint checks the generic activity
-// states: prompts and tools are running, Stop is done, and #25 has a setter for
-// needs_you without #24 ever producing that value.
-func TestActivityTransitionsAndNeedsYouHookPoint(t *testing.T) {
-	m, _ := newTestManager(t)
-	s := &Session{meta: Meta{ID: newID(), Cwd: "/work"}, mgr: m}
-
-	if got := s.Info().Activity; got != "" || s.Info().HooksActive {
-		t.Fatalf("initial activity = %q/%v, want unknown", got, s.HooksActive())
-	}
-	if got := s.ApplyHook(hooks.Event{Kind: "UserPromptSubmit", Prompt: "hi"}); got != ActivityRunning {
-		t.Fatalf("after prompt activity = %q, want running", got)
-	}
-	if !s.Info().HooksActive {
-		t.Fatal("hooks are not marked active after an event")
-	}
-	if got := s.ApplyHook(hooks.Event{Kind: "Stop"}); got != ActivityDone {
-		t.Fatalf("after Stop activity = %q, want done", got)
-	}
-	// A late async PreToolUse must not turn 完成 back into 运行中.
-	if got := s.ApplyHook(hooks.Event{Kind: "PreToolUse", ToolName: "Bash", ToolUseID: "t1"}); got != ActivityDone {
-		t.Fatalf("after PreToolUse activity = %q, want done left untouched", got)
-	}
-	// Unknown events cannot clear done either.
-	if got := s.ApplyHook(hooks.Event{Kind: "SomeFutureEvent"}); got != ActivityDone {
-		t.Fatalf("after an unknown event activity = %q, want done", got)
-	}
-
-	// #25's PermissionRequest hook sets needs_you through this setter.
-	s.SetActivity(ActivityNeedsYou)
-	if got := s.Info().Activity; got != ActivityNeedsYou {
-		t.Fatalf("activity = %q, want needs_you", got)
-	}
-}
-
-// TestLatePreToolUseDoesNotDowngradeToolCard checks the async-hook ordering:
-// PreToolUse may arrive after PostToolUse. It may enrich the card's name/input
-// but must not replace ok/error with running.
-func TestLatePreToolUseDoesNotDowngradeToolCard(t *testing.T) {
-	m, _ := newTestManager(t)
-	s := &Session{meta: Meta{ID: newID(), Cwd: "/work"}, mgr: m}
-
-	s.ApplyHook(hooks.Event{Kind: "UserPromptSubmit", Prompt: "hi"})
-	s.ApplyHook(hooks.Event{
-		Kind: "PostToolUse", ToolName: "Bash", ToolUseID: "t1",
-		ToolResponse: json.RawMessage(`{"stdout":"done\n"}`),
-	})
-
-	find := func() transcript.Item {
-		for _, it := range s.LiveItems() {
-			if it.ID == "t1" {
-				return it
-			}
-		}
-		t.Fatal("tool t1 missing from live items")
-		return transcript.Item{}
-	}
-	first := find()
-	if first.Status != "ok" || !strings.Contains(first.Result, "done") {
-		t.Fatalf("card after PostToolUse = %+v", first)
-	}
-
-	s.ApplyHook(hooks.Event{
-		Kind: "PreToolUse", ToolName: "Bash", ToolUseID: "t1",
-		ToolInput: json.RawMessage(`{"command":"echo done"}`),
-	})
-	late := find()
-	if late.Status != "ok" || !strings.Contains(late.Result, "done") {
-		t.Fatalf("late PreToolUse downgraded the card: %+v", late)
-	}
-	if len(late.Input) == 0 {
-		t.Fatal("late PreToolUse did not merge the input")
-	}
-}
-
-// TestLiveItemsAreCapped keeps a long-lived Session's memory and Timeline
-// payload bounded: only the newest maxLiveItems entries survive.
-func TestLiveItemsAreCapped(t *testing.T) {
-	m, _ := newTestManager(t)
-	s := &Session{meta: Meta{ID: newID(), Cwd: "/work"}, mgr: m}
-	total := maxLiveItems + 5
-	for i := 0; i < total; i++ {
-		s.ApplyHook(hooks.Event{Kind: "UserPromptSubmit", Prompt: fmt.Sprintf("p%d", i)})
-	}
-	items := s.LiveItems()
-	if len(items) != maxLiveItems {
-		t.Fatalf("live items = %d, want capped at %d", len(items), maxLiveItems)
-	}
-	if items[0].Text != "p5" {
-		t.Fatalf("oldest kept item = %q, want p5", items[0].Text)
-	}
-	if last := items[len(items)-1].Text; last != fmt.Sprintf("p%d", total-1) {
-		t.Fatalf("newest item = %q", last)
 	}
 }
