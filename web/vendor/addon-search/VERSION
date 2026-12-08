@@ -1,0 +1,4 @@
+@xterm/addon-search 0.15.0
+source: https://unpkg.com/@xterm/addon-search@0.15.0/
+license: MIT
+sha256: 3cf52d71d9deb4ba60125087434c53e3fb35bb2249db9b13987991fd2db1c7bd  addon-search.js
