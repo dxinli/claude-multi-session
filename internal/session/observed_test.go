@@ -44,9 +44,7 @@ func setManagedClaudeID(s *Session, id string) {
 func TestObservedListsFilesAndExcludesManaged(t *testing.T) {
 	dir := t.TempDir()
 	projectsDir := filepath.Join(dir, "projects")
-	m, _ := newTestManagerAt(t, dir)
-	m.opts.ProjectsDir = projectsDir
-	m.initObserved()
+	m, _ := newTestManagerWithProjects(t, dir, func(*Session) string { return "exec sleep 30" }, projectsDir)
 
 	recentID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	oldID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -112,9 +110,7 @@ func TestObservedRefreshPicksUpNewTranscripts(t *testing.T) {
 	if err := os.MkdirAll(projectsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	m, _ := newTestManagerAt(t, dir)
-	m.opts.ProjectsDir = projectsDir
-	m.initObserved()
+	m, _ := newTestManagerWithProjects(t, dir, func(*Session) string { return "exec sleep 30" }, projectsDir)
 	m.StartObserved()
 	t.Cleanup(m.Shutdown)
 
@@ -152,9 +148,7 @@ func writeObservedConversation(t *testing.T, projectsDir, projectDir, sessionID,
 func TestObservedTimelineReadsTranscript(t *testing.T) {
 	dir := t.TempDir()
 	projectsDir := filepath.Join(dir, "projects")
-	m, _ := newTestManagerAt(t, dir)
-	m.opts.ProjectsDir = projectsDir
-	m.initObserved()
+	m, _ := newTestManagerWithProjects(t, dir, func(*Session) string { return "exec sleep 30" }, projectsDir)
 
 	id := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	path := writeObservedConversation(t, projectsDir, "-work-x", id, "/work/x")
@@ -207,7 +201,9 @@ func TestResumeObservedCreatesManagedSession(t *testing.T) {
 	var mu sync.Mutex
 	var calls []call
 
-	m, _ := newTestManagerPaneAt(t, t.TempDir(), func(s *Session) string {
+	dir := t.TempDir()
+	projectsDir := filepath.Join(dir, "projects")
+	m, _ := newTestManagerWithProjects(t, dir, func(s *Session) string {
 		s.mu.Lock()
 		resume := s.resume
 		s.mu.Unlock()
@@ -215,10 +211,7 @@ func TestResumeObservedCreatesManagedSession(t *testing.T) {
 		calls = append(calls, call{id: s.Meta().ClaudeSessionID, resume: resume})
 		mu.Unlock()
 		return "exec sleep 30"
-	})
-	projectsDir := filepath.Join(t.TempDir(), "projects")
-	m.opts.ProjectsDir = projectsDir
-	m.initObserved()
+	}, projectsDir)
 
 	ctx := context.Background()
 	existing, err := m.Create(ctx, "demo", t.TempDir())
@@ -283,9 +276,7 @@ func TestResumeObservedCreatesManagedSession(t *testing.T) {
 func TestResumeObservedErrors(t *testing.T) {
 	dir := t.TempDir()
 	projectsDir := filepath.Join(dir, "projects")
-	m, _ := newTestManagerAt(t, dir)
-	m.opts.ProjectsDir = projectsDir
-	m.initObserved()
+	m, _ := newTestManagerWithProjects(t, dir, func(*Session) string { return "exec sleep 30" }, projectsDir)
 
 	if _, err := m.ResumeObserved(context.Background(), "missing", ""); !errors.Is(err, ErrObservedNotFound) {
 		t.Fatalf("unknown ID error = %v, want ErrObservedNotFound", err)
@@ -335,7 +326,9 @@ func TestCreateResumedRestartKeepsConversation(t *testing.T) {
 	var mu sync.Mutex
 	var calls []call
 
-	m, _ := newTestManagerPaneAt(t, t.TempDir(), func(s *Session) string {
+	dir := t.TempDir()
+	projectsDir := filepath.Join(dir, "projects")
+	m, _ := newTestManagerWithProjects(t, dir, func(s *Session) string {
 		s.mu.Lock()
 		resume := s.resume
 		s.mu.Unlock()
@@ -343,10 +336,7 @@ func TestCreateResumedRestartKeepsConversation(t *testing.T) {
 		calls = append(calls, call{id: s.Meta().ClaudeSessionID, resume: resume})
 		mu.Unlock()
 		return "exec sleep 0.2"
-	})
-	projectsDir := filepath.Join(t.TempDir(), "projects")
-	m.opts.ProjectsDir = projectsDir
-	m.initObserved()
+	}, projectsDir)
 
 	ctx := context.Background()
 	id := "16161616-1616-4616-8616-161616161616"
