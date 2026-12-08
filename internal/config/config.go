@@ -17,6 +17,8 @@ type Config struct {
 	Roots      []string `json:"roots"`
 	ClaudePath string   `json:"claudePath"`
 	StateDir   string   `json:"stateDir"`
+	// ProjectsDir is where Claude Code writes per-project JSONL transcripts.
+	ProjectsDir string `json:"projectsDir"`
 }
 
 // Dir returns the directory that holds the configuration file.
@@ -26,6 +28,15 @@ func Dir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(base, "claude-multi-session"), nil
+}
+
+// DefaultProjectsDir returns the directory that holds Claude Code transcripts.
+func DefaultProjectsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".claude", "projects"), nil
 }
 
 // DefaultStateDir returns the state directory.
@@ -50,11 +61,16 @@ func Default() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	projectsDir, err := DefaultProjectsDir()
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
-		Port:     4281,
-		Token:    token,
-		StateDir: stateDir,
-		Roots:    defaultRoots(),
+		Port:        4281,
+		Token:       token,
+		StateDir:    stateDir,
+		ProjectsDir: projectsDir,
+		Roots:       defaultRoots(),
 	}
 	return cfg, nil
 }
@@ -118,6 +134,14 @@ func Load(path string) (cfg Config, created bool, err error) {
 	}
 	if len(cfg.Roots) == 0 {
 		cfg.Roots = defaultRoots()
+		changed = true
+	}
+	if cfg.ProjectsDir == "" {
+		dir, err := DefaultProjectsDir()
+		if err != nil {
+			return Config{}, false, err
+		}
+		cfg.ProjectsDir = dir
 		changed = true
 	}
 	if cfg.Token == "" {
