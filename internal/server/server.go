@@ -346,6 +346,11 @@ func (s *Server) handleHook(w http.ResponseWriter, r *http.Request) {
 		s.handlePermissionRequest(w, r, sess, ev)
 		return
 	}
+	if ev.Kind == "SessionEnd" {
+		// The conversation is over: pending cards must not outlive it, and
+		// their hooks fail open before ApplyHook sets 完成.
+		s.permissions.cancelSession(sess.Meta().ID)
+	}
 	activity := sess.ApplyHook(ev)
 	s.broadcastHook(r.PathValue("session"), ev, activity)
 	w.WriteHeader(http.StatusNoContent)
@@ -366,7 +371,7 @@ func (s *Server) handlePermissionRequest(w http.ResponseWriter, r *http.Request,
 	}
 	// Mark hooks active without letting the event's own kind change Activity;
 	// the card is what drives 需要你.
-	sess.ApplyHook(ev)
+	sess.MarkHooksActive()
 
 	pending := s.permissions.add(cardFromEvent(meta.ID, ev), s.permissionTimeout)
 	sess.SetActivity(session.ActivityNeedsYou)
@@ -377,12 +382,7 @@ func (s *Server) handlePermissionRequest(w http.ResponseWriter, r *http.Request,
 		decision = s.permissions.settle(pending, decision)
 	}
 
-	// 需要你 lasts while another card is still waiting.
-	activity := session.ActivityRunning
-	if s.permissions.count(meta.ID) > 0 {
-		activity = session.ActivityNeedsYou
-	}
-	sess.SetActivity(activity)
+	activity := s.settlePermissionActivity(sess, meta.ID)
 	s.broadcastPermissionResolved(meta.ID, pending.card.ID, decision, activity)
 
 	switch decision {
@@ -395,6 +395,22 @@ func (s *Server) handlePermissionRequest(w http.ResponseWriter, r *http.Request,
 		// native prompt. An empty object is the documented "no decision" body.
 		writeJSON(w, http.StatusOK, struct{}{})
 	}
+}
+
+// settlePermissionActivity restores the Session's Activity after a permission
+// hook resolves. 需要你 lasts while another card is still waiting; otherwise the
+// turn returns to running. A concurrent Stop/SessionEnd (done) or an exited
+// pane wins over that default: it must not be resurrected to running.
+func (s *Server) settlePermissionActivity(sess *session.Session, sessionID string) session.Activity {
+	if s.permissions.count(sessionID) > 0 {
+		sess.SetActivity(session.ActivityNeedsYou)
+		return session.ActivityNeedsYou
+	}
+	if current := sess.Activity(); current == session.ActivityDone || sess.Info().State == session.StateExited {
+		return current
+	}
+	sess.SetActivity(session.ActivityRunning)
+	return session.ActivityRunning
 }
 
 // handleListPermissions returns the pending approval cards, so a reloaded page

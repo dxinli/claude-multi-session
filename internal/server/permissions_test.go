@@ -38,9 +38,17 @@ type asyncHookResult struct {
 // the page side while Claude waits.
 func postHookAsync(t *testing.T, env *testEnv, path, body string) <-chan asyncHookResult {
 	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	return postHookCtx(ctx, env, path, body)
+}
+
+// postHookCtx is postHookAsync with a caller-owned context, so a test can
+// cancel the hook request while it waits.
+func postHookCtx(ctx context.Context, env *testEnv, path, body string) <-chan asyncHookResult {
 	ch := make(chan asyncHookResult, 1)
 	go func() {
-		req, err := http.NewRequest(http.MethodPost, env.srvURL+path, strings.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, env.srvURL+path, strings.NewReader(body))
 		if err != nil {
 			ch <- asyncHookResult{err: err}
 			return
@@ -451,5 +459,130 @@ func TestPermissionHandlerRejectsNonLoopback(t *testing.T) {
 	env.srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("non-loopback permission hook = %d, want 403", rec.Code)
+	}
+}
+
+// TestPermissionResolutionKeepsDoneAfterStop is the Activity race: a Stop hook
+// can finish the turn while the card still waits. Answering the card must not
+// resurrect running over that done, even though the hook itself must still
+// return the allow decision.
+func TestPermissionResolutionKeepsDoneAfterStop(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	env.srv.permissionTimeout = 5 * time.Second
+	id := sess.Meta().ID
+
+	ch := postHookAsync(t, env, hookPath(sess), hookBody(t, permissionPayload(sess)))
+	card := waitPermissionCards(t, env, id, 1)[0]
+
+	stop := map[string]any{"hook_event_name": "Stop", "session_id": sess.Meta().ClaudeSessionID}
+	if resp, data := env.req(t, http.MethodPost, hookPath(sess), hookBody(t, stop)); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("Stop hook = %d (%s), want 204", resp.StatusCode, data)
+	}
+	if got := sessionActivity(t, env, id); got != session.ActivityDone {
+		t.Fatalf("activity after Stop = %q, want done", got)
+	}
+
+	if resp, _ := env.req(t, http.MethodPost, "/api/permissions/"+card.ID, `{"decision":"allow"}`); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("allow = %d, want 204", resp.StatusCode)
+	}
+	res := awaitHook(t, ch)
+	if res.status != http.StatusOK || !strings.Contains(res.body, `"behavior":"allow"`) {
+		t.Fatalf("hook response = %d %q, want the allow decision", res.status, res.body)
+	}
+	if got := sessionActivity(t, env, id); got != session.ActivityDone {
+		t.Fatalf("activity after allow = %q, want done (Stop must not be clobbered)", got)
+	}
+}
+
+// TestPermissionSessionEndCancelsPendingCards covers cleanup when the
+// conversation ends: the waiting hook fails open, the card disappears and
+// Activity stays done instead of bouncing back to running.
+func TestPermissionSessionEndCancelsPendingCards(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	env.srv.permissionTimeout = 5 * time.Second
+	id := sess.Meta().ID
+
+	ch := postHookAsync(t, env, hookPath(sess), hookBody(t, permissionPayload(sess)))
+	waitPermissionCards(t, env, id, 1)
+
+	end := map[string]any{"hook_event_name": "SessionEnd", "session_id": sess.Meta().ClaudeSessionID, "reason": "exit"}
+	if resp, data := env.req(t, http.MethodPost, hookPath(sess), hookBody(t, end)); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("SessionEnd hook = %d (%s), want 204", resp.StatusCode, data)
+	}
+	res := awaitHook(t, ch)
+	if res.status != http.StatusOK || strings.TrimSpace(res.body) != "{}" {
+		t.Fatalf("SessionEnd hook response = %d %q, want 200 {}", res.status, res.body)
+	}
+	if cards := listPermissions(t, env, id); len(cards) != 0 {
+		t.Fatalf("pending cards after SessionEnd = %+v, want none", cards)
+	}
+	if got := sessionActivity(t, env, id); got != session.ActivityDone {
+		t.Fatalf("activity after SessionEnd = %q, want done", got)
+	}
+}
+
+// TestPermissionShutdownFailsOpen proves graceful shutdown does not wait for
+// the 600-second hook timeout: every pending card is cancelled and its hook
+// answers 200 {}.
+func TestPermissionShutdownFailsOpen(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	env.srv.permissionTimeout = 5 * time.Second
+	id := sess.Meta().ID
+
+	ch := postHookAsync(t, env, hookPath(sess), hookBody(t, permissionPayload(sess)))
+	waitPermissionCards(t, env, id, 1)
+
+	other := createHookSession(t, env)
+	otherCh := postHookAsync(t, env, hookPath(other), hookBody(t, permissionPayload(other)))
+	waitPermissionCards(t, env, other.Meta().ID, 1)
+
+	if err := env.srv.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	for _, c := range []<-chan asyncHookResult{ch, otherCh} {
+		res := awaitHook(t, c)
+		if res.status != http.StatusOK || strings.TrimSpace(res.body) != "{}" {
+			t.Fatalf("hook response after Shutdown = %d %q, want 200 {}", res.status, res.body)
+		}
+	}
+	if cards := listPermissions(t, env, id); len(cards) != 0 {
+		t.Fatalf("pending cards after Shutdown = %+v, want none", cards)
+	}
+}
+
+// TestPermissionRequestCancellationFailsOpen drives the handler in-process with
+// a cancelable request context: cancelling while the card waits must fail the
+// hook open and remove the card, not leave the registry holding a ghost.
+func TestPermissionRequestCancellationFailsOpen(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	id := sess.Meta().ID
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, hookPath(sess), strings.NewReader(hookBody(t, permissionPayload(sess)))).WithContext(ctx)
+	req.RemoteAddr = "127.0.0.1:5555"
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		env.srv.Handler().ServeHTTP(rec, req)
+		close(done)
+	}()
+
+	waitPermissionCards(t, env, id, 1)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled permission hook did not return")
+	}
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "{}" {
+		t.Fatalf("cancelled hook response = %d %q, want 200 {}", rec.Code, rec.Body.String())
+	}
+	if cards := listPermissions(t, env, id); len(cards) != 0 {
+		t.Fatalf("pending cards after cancellation = %+v, want none", cards)
 	}
 }

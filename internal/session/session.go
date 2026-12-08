@@ -186,6 +186,15 @@ func (s *Session) SetActivity(a Activity) {
 	s.mu.Unlock()
 }
 
+// MarkHooksActive records that a hook event reached this Session without
+// deriving Activity from it. The PermissionRequest handler uses it: the event's
+// own kind carries no Activity meaning, the pending card does.
+func (s *Session) MarkHooksActive() {
+	s.mu.Lock()
+	s.hooksActive = true
+	s.mu.Unlock()
+}
+
 // LiveItems returns a copy of the hook-derived Timeline items that have not
 // been reconciled against the Transcript yet.
 func (s *Session) LiveItems() []transcript.Item {

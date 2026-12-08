@@ -249,6 +249,22 @@ func (r *permissionRegistry) cancelAll() {
 	}
 }
 
+// cancelSession fails every pending card for one Session open. SessionEnd calls
+// it: the conversation is over, so a card must not keep a hook or a page
+// waiting. Other Sessions' cards are untouched.
+func (r *permissionRegistry) cancelSession(sessionID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, p := range r.cards {
+		if p.card.SessionID != sessionID {
+			continue
+		}
+		p.decision = decisionCancel
+		delete(r.cards, id)
+		close(p.done)
+	}
+}
+
 // settle resolves a timeout/cancel race: if the card is still pending it is
 // expired with that decision; otherwise the concurrent decision wins.
 func (r *permissionRegistry) settle(p *pendingPermission, decision string) string {
