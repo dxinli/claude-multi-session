@@ -1,8 +1,11 @@
 package session
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -126,4 +129,196 @@ func TestObservedRefreshPicksUpNewTranscripts(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("观察会话列表没有在时限内发现新的 Transcript")
+}
+
+func writeObservedConversation(t *testing.T, projectsDir, projectDir, sessionID, cwd string) string {
+	t.Helper()
+	dir := filepath.Join(projectsDir, projectDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"user","sessionId":"` + sessionID + `","cwd":"` + cwd + `","uuid":"u1","parentUuid":null,"timestamp":"2026-12-08T00:00:00Z","message":{"role":"user","content":"hello"}}` + "\n" +
+		`{"type":"assistant","sessionId":"` + sessionID + `","cwd":"` + cwd + `","uuid":"u2","parentUuid":"u1","timestamp":"2026-12-08T00:00:01Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"hi there"}]}}` + "\n"
+	path := filepath.Join(dir, sessionID+".jsonl")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestObservedTimelineReadsTranscript checks that the observed Timeline reuses
+// the managed Timeline view model, and that an unknown or deleted transcript is
+// reported as missing rather than rendered as an empty page.
+func TestObservedTimelineReadsTranscript(t *testing.T) {
+	dir := t.TempDir()
+	projectsDir := filepath.Join(dir, "projects")
+	m, _ := newTestManagerAt(t, dir)
+	m.opts.ProjectsDir = projectsDir
+	m.initObserved()
+
+	id := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	path := writeObservedConversation(t, projectsDir, "-work-x", id, "/work/x")
+	if err := m.RefreshObserved(); err != nil {
+		t.Fatal(err)
+	}
+
+	tl, err := m.ObservedTimeline(id, 0, 0)
+	if err != nil {
+		t.Fatalf("ObservedTimeline: %v", err)
+	}
+	if tl.SessionID != id {
+		t.Errorf("sessionId = %q, want %q", tl.SessionID, id)
+	}
+	if tl.Cwd != "/work/x" {
+		t.Errorf("cwd = %q", tl.Cwd)
+	}
+	if len(tl.Items) != 2 {
+		t.Fatalf("items = %+v, want the user and assistant message", tl.Items)
+	}
+	if tl.Items[0].Kind != "message" || tl.Items[0].Role != "user" || tl.Items[1].Role != "assistant" {
+		t.Errorf("items = %+v", tl.Items)
+	}
+
+	if _, err := m.ObservedTimeline("ffffffff-ffff-4fff-8fff-ffffffffffff", 0, 0); !errors.Is(err, ErrObservedNotFound) {
+		t.Fatalf("unknown ID error = %v, want ErrObservedNotFound", err)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RefreshObserved(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ObservedTimeline(id, 0, 0); !errors.Is(err, ErrObservedNotFound) {
+		t.Fatalf("deleted transcript error = %v, want ErrObservedNotFound", err)
+	}
+}
+
+// TestResumeObservedCreatesManagedSession checks the takeover: the new Managed
+// Session keeps the observed Working Directory and Claude Session ID, the pane
+// is launched in resume mode, the name follows Create's uniqueness rule, and
+// the observed entry disappears from the list.
+func TestResumeObservedCreatesManagedSession(t *testing.T) {
+	skipWithoutTmux(t)
+	type call struct {
+		id     string
+		resume bool
+	}
+	var mu sync.Mutex
+	var calls []call
+
+	m, _ := newTestManagerPaneAt(t, t.TempDir(), func(s *Session) string {
+		s.mu.Lock()
+		resume := s.resume
+		s.mu.Unlock()
+		mu.Lock()
+		calls = append(calls, call{id: s.Meta().ClaudeSessionID, resume: resume})
+		mu.Unlock()
+		return "exec sleep 30"
+	})
+	projectsDir := filepath.Join(t.TempDir(), "projects")
+	m.opts.ProjectsDir = projectsDir
+	m.initObserved()
+
+	ctx := context.Background()
+	existing, err := m.Create(ctx, "demo", t.TempDir())
+	if err != nil {
+		t.Fatalf("create existing session: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close(context.Background(), existing.Meta().ID) })
+
+	id := "12121212-1212-4212-8212-121212121212"
+	workDir := t.TempDir()
+	writeObservedConversation(t, projectsDir, "-work-resume", id, workDir)
+	if err := m.RefreshObserved(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := m.ResumeObserved(ctx, id, "demo")
+	if err != nil {
+		t.Fatalf("ResumeObserved: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close(context.Background(), s.Meta().ID) })
+
+	meta := s.Meta()
+	if meta.ClaudeSessionID != id {
+		t.Errorf("Claude Session ID = %q, want %q", meta.ClaudeSessionID, id)
+	}
+	if meta.Cwd != workDir {
+		t.Errorf("cwd = %q, want %q", meta.Cwd, workDir)
+	}
+	if meta.Name != "demo-2" {
+		t.Errorf("name = %q, want demo-2 (Create's uniqueness rule)", meta.Name)
+	}
+	s.mu.Lock()
+	resume := s.resume
+	s.mu.Unlock()
+	if !resume {
+		t.Fatal("resumed Session did not keep resume mode")
+	}
+
+	mu.Lock()
+	last := calls[len(calls)-1]
+	mu.Unlock()
+	if !last.resume || last.id != id {
+		t.Fatalf("pane call = %+v, want resume with %s", last, id)
+	}
+
+	observed := m.Observed()
+	for _, o := range observed {
+		if o.ClaudeSessionID == id {
+			t.Fatalf("taken-over session is still observed: %+v", o)
+		}
+	}
+
+	// A second takeover of the same conversation is refused, not silently
+	// started twice.
+	if _, err := m.ResumeObserved(ctx, id, ""); !errors.Is(err, ErrObservedResumed) {
+		t.Fatalf("second resume error = %v, want ErrObservedResumed", err)
+	}
+}
+
+// TestResumeObservedErrors covers the client mistakes: an unknown ID, a missing
+// cwd, a nonexistent cwd, and a transcript that disappeared.
+func TestResumeObservedErrors(t *testing.T) {
+	dir := t.TempDir()
+	projectsDir := filepath.Join(dir, "projects")
+	m, _ := newTestManagerAt(t, dir)
+	m.opts.ProjectsDir = projectsDir
+	m.initObserved()
+
+	if _, err := m.ResumeObserved(context.Background(), "missing", ""); !errors.Is(err, ErrObservedNotFound) {
+		t.Fatalf("unknown ID error = %v, want ErrObservedNotFound", err)
+	}
+
+	noCwdID := "13131313-1313-4313-8313-131313131313"
+	writeObservedTranscript(t, projectsDir, "-work-no-cwd", noCwdID, "", "")
+	if err := m.RefreshObserved(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResumeObserved(context.Background(), noCwdID, ""); !errors.Is(err, ErrObservedCwd) {
+		t.Fatalf("missing cwd error = %v, want ErrObservedCwd", err)
+	}
+
+	goneCwdID := "14141414-1414-4414-8414-141414141414"
+	writeObservedConversation(t, projectsDir, "-work-gone", goneCwdID, filepath.Join(dir, "gone"))
+	if err := m.RefreshObserved(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResumeObserved(context.Background(), goneCwdID, ""); !errors.Is(err, ErrObservedCwd) {
+		t.Fatalf("nonexistent cwd error = %v, want ErrObservedCwd", err)
+	}
+
+	removedID := "15151515-1515-4515-8515-151515151515"
+	path := filepath.Join(projectsDir, "-work-removed", removedID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeObservedConversation(t, projectsDir, "-work-removed", removedID, t.TempDir())
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResumeObserved(context.Background(), removedID, ""); !errors.Is(err, ErrObservedNotFound) {
+		t.Fatalf("removed transcript error = %v, want ErrObservedNotFound", err)
+	}
 }

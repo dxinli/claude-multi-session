@@ -1,14 +1,32 @@
 package session
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/dxinli/claude-multi-session/internal/transcript"
+)
+
+// Errors returned by Observed Session operations. The server maps them to
+// 404/400/409 respectively.
+var (
+	// ErrObservedNotFound means no Observed Session has that Claude Session ID,
+	// or its transcript has disappeared.
+	ErrObservedNotFound = errors.New("观察会话不存在")
+	// ErrObservedCwd means the transcript has no usable Working Directory.
+	ErrObservedCwd = errors.New("观察会话缺少可用的工作目录")
+	// ErrObservedResumed means this Claude Session ID already backs a Managed
+	// Session.
+	ErrObservedResumed = errors.New("该观察会话已被接管")
 )
 
 const (
@@ -243,4 +261,102 @@ func (m *Manager) Observed() []ObservedInfo {
 		return out[i].ClaudeSessionID < out[j].ClaudeSessionID
 	})
 	return out
+}
+
+// fileByID returns the raw scan entry for a Claude Session ID, even when the
+// manager has since taken it over. Callers that must honor the managed
+// exclusion use Observed instead.
+func (c *observedCache) fileByID(sessionID string) (transcript.ObservedFile, bool) {
+	for _, f := range c.snapshot() {
+		if f.SessionID == sessionID {
+			return f, true
+		}
+	}
+	return transcript.ObservedFile{}, false
+}
+
+// ObservedTimeline reads one page of an Observed Session's Transcript. Unlike a
+// managed Session's Timeline, an unknown ID or a missing file is an error: the
+// caller asked about a specific external session, so a 404 is more honest than
+// an empty page.
+func (m *Manager) ObservedTimeline(claudeSessionID string, limit int, before int64) (transcript.Timeline, error) {
+	if m.observed == nil {
+		return transcript.Timeline{}, ErrObservedNotFound
+	}
+	var info ObservedInfo
+	found := false
+	for _, o := range m.Observed() {
+		if o.ClaudeSessionID == claudeSessionID {
+			info, found = o, true
+			break
+		}
+	}
+	if !found {
+		return transcript.Timeline{}, ErrObservedNotFound
+	}
+
+	path := ""
+	if f, ok := m.observed.fileByID(claudeSessionID); ok && fileExists(f.Path) {
+		// The scan already picked the newest file when duplicates exist.
+		path = f.Path
+	}
+	if path == "" {
+		p, err := transcript.Locate(m.opts.ProjectsDir, info.Cwd, claudeSessionID)
+		if err != nil {
+			return transcript.Timeline{}, ErrObservedNotFound
+		}
+		path = p
+	}
+	tl, err := transcript.Read(path, limit, before)
+	if err != nil {
+		return transcript.Timeline{}, ErrObservedNotFound
+	}
+	tl.SessionID = claudeSessionID
+	if tl.Cwd == "" {
+		tl.Cwd = info.Cwd
+	}
+	return tl, nil
+}
+
+// ResumeObserved turns an Observed Session into a new Managed Session in the
+// observed Working Directory, with the pane resuming the same Claude Session
+// ID. The action is explicit: nothing is taken over until this is called.
+func (m *Manager) ResumeObserved(ctx context.Context, claudeSessionID, name string) (*Session, error) {
+	if !validClaudeSessionID(claudeSessionID) {
+		return nil, ErrObservedNotFound
+	}
+	c := m.observed
+	if c == nil {
+		return nil, ErrObservedNotFound
+	}
+	// Rescan so a transcript written moments ago is found and one that moved
+	// (worktree / cd) is resumed from its current file.
+	_ = c.refresh()
+	f, ok := c.fileByID(claudeSessionID)
+	if !ok {
+		return nil, ErrObservedNotFound
+	}
+	if f.Cwd == "" {
+		return nil, ErrObservedCwd
+	}
+	st, err := os.Stat(f.Cwd)
+	if err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("%w: %s", ErrObservedCwd, f.Cwd)
+	}
+	if !fileExists(f.Path) {
+		if _, err := transcript.Locate(m.opts.ProjectsDir, f.Cwd, claudeSessionID); err != nil {
+			return nil, ErrObservedNotFound
+		}
+	}
+	return m.CreateResumed(ctx, name, f.Cwd, claudeSessionID)
+}
+
+func validClaudeSessionID(id string) bool {
+	return id != "" && id != "." && id != ".." &&
+		filepath.Base(id) == id && !strings.ContainsAny(id, `/\`)
+}
+
+func fileExists(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
 }

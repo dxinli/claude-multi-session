@@ -86,6 +86,19 @@ func newTestEnvWithClaudePath(t *testing.T, claudePath string) *testEnv {
 // A test that wants the pane to exit on its own uses a different command.
 func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) string) *testEnv {
 	t.Helper()
+	return newTestEnvWithPane(t, claudePath, pane, true)
+}
+
+// newTestEnvDefaultPane keeps the production pane-command builder and only
+// substitutes the claude executable, so a test can observe the exact argv the
+// pane receives (including --resume <id>).
+func newTestEnvDefaultPane(t *testing.T, claudePath string) *testEnv {
+	t.Helper()
+	return newTestEnvWithPane(t, claudePath, nil, false)
+}
+
+func newTestEnvWithPane(t *testing.T, claudePath string, pane func(*session.Session) string, usePane bool) *testEnv {
+	t.Helper()
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux 不可用，跳过 HTTP/WS 边界测试")
 	}
@@ -104,7 +117,7 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 		t.Fatal(err)
 	}
 	stub := "exec env CMS_STUB_MAIN=1 " + shell.Quote(exe)
-	if pane == nil {
+	if usePane && pane == nil {
 		pane = func(*session.Session) string { return stub }
 	}
 
@@ -117,13 +130,19 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 		Port:        0,
 		ClaudePath:  claudePath,
 	}
-	mgr, err := session.NewManager(session.Options{
+	opts := session.Options{
 		Runner:      runner,
 		StateDir:    stateDir,
 		ProjectsDir: projectsDir,
 		Logger:      logger,
-		PaneCommand: pane,
-	})
+	}
+	if usePane {
+		opts.PaneCommand = pane
+	} else {
+		// Production pane command builder; ClaudePath is the stub executable.
+		opts.ClaudePath = claudePath
+	}
+	mgr, err := session.NewManager(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
