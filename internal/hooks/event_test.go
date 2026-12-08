@@ -31,6 +31,38 @@ func TestParseReadsTheRealtimePayloadFields(t *testing.T) {
 	}
 }
 
+// TestParseReadsPermissionRequestFields pins the payload this service turns
+// into an approval card. PermissionRequest has no tool_use_id, and the card
+// needs the tool input, the suggestions and the permission mode.
+func TestParseReadsPermissionRequestFields(t *testing.T) {
+	body := json.RawMessage(`{
+		"session_id": "claude-session",
+		"cwd": "/work/app",
+		"hook_event_name": "PermissionRequest",
+		"permission_mode": "default",
+		"tool_name": "Bash",
+		"tool_input": {"command": "rm -rf build"},
+		"permission_suggestions": [{"type":"addRules","rules":["Bash(rm -rf build)"]}]
+	}`)
+	ev, err := Parse(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.Kind != "PermissionRequest" || ev.SessionID != "claude-session" {
+		t.Fatalf("event = %+v", ev)
+	}
+	if ev.PermissionMode != "default" {
+		t.Fatalf("permission_mode = %q, want default", ev.PermissionMode)
+	}
+	if ev.ToolUseID != "" {
+		t.Fatalf("PermissionRequest gained a tool_use_id: %q", ev.ToolUseID)
+	}
+	var suggestions []map[string]any
+	if err := json.Unmarshal(ev.PermissionSuggestions, &suggestions); err != nil || len(suggestions) != 1 {
+		t.Fatalf("permission_suggestions = %s (%v)", ev.PermissionSuggestions, err)
+	}
+}
+
 func TestParseRejectsMalformedAndIncompletePayloads(t *testing.T) {
 	if _, err := Parse([]byte(`{"hook_event_name":`)); err == nil {
 		t.Fatal("malformed JSON was accepted")

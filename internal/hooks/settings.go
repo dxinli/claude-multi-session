@@ -15,11 +15,18 @@ import (
 
 // HTTP hook timeouts, in seconds. They are deliberately short: a hook that
 // cannot reach the service must not stall the TUI. SessionEnd gets one second
-// because the process is already going away.
+// because the process is already going away. PermissionRequest is the one
+// deliberately long hook: it waits for a decision from the page, and on timeout
+// the service answers with no decision so the native prompt appears.
 const (
-	httpHookTimeout = 5
-	endHookTimeout  = 1
+	httpHookTimeout       = 5
+	endHookTimeout        = 1
+	permissionHookTimeout = 600
 )
+
+// PermissionStatusMessage is shown on the TUI spinner while the page holds a
+// PermissionRequest open.
+const PermissionStatusMessage = "等待网页审批…"
 
 // httpHookEvents are the events that support an HTTP hook and are needed for
 // the realtime Timeline. SessionStart and PreToolUse are not here: SessionStart
@@ -43,11 +50,12 @@ type hookMatcher struct {
 }
 
 type hookHandler struct {
-	Type    string `json:"type"`
-	Command string `json:"command,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Timeout int    `json:"timeout,omitempty"`
-	Async   bool   `json:"async,omitempty"`
+	Type          string `json:"type"`
+	Command       string `json:"command,omitempty"`
+	URL           string `json:"url,omitempty"`
+	Timeout       int    `json:"timeout,omitempty"`
+	Async         bool   `json:"async,omitempty"`
+	StatusMessage string `json:"statusMessage,omitempty"`
 }
 
 // BuildSettings returns the JSON settings file for one Session. baseURL is the
@@ -79,6 +87,15 @@ func BuildSettings(baseURL, sessionID, token string) ([]byte, error) {
 			Timeout: timeout,
 		}}}}
 	}
+	// PermissionRequest decides whether the TUI shows its native prompt: the
+	// service holds the hook open while the page displays a card, and answers
+	// with no decision when the page does not (fail-open, ADR-0006).
+	settings.Hooks["PermissionRequest"] = []hookMatcher{{Hooks: []hookHandler{{
+		Type:          "http",
+		URL:           url,
+		Timeout:       permissionHookTimeout,
+		StatusMessage: PermissionStatusMessage,
+	}}}}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return nil, err
