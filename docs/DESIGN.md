@@ -182,17 +182,19 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 - 订阅者通道带缓冲；慢客户端丢弃分块，而不是阻塞会话。它的下一次 **Replay** 会恢复最近的全部输出。
 - Origin 必须等于请求主机；鉴权 cookie 必须有效。
 
-`GET /api/events?session=<Session ID>` 是页面的实时事件流，可选 `session` 过滤；鉴权与 Origin 规则同终端 WS。服务端 → 客户端只有一种帧：
+`GET /api/events?session=<Session ID>` 是页面的实时事件流，可选 `session` 过滤；鉴权与 Origin 规则同终端 WS。它是独立于终端 **Attach** WebSocket 的、经 cookie 认证的事件流，服务端 → 客户端有三类帧：
 
 ```json
 {"type":"hook","sessionId":"<Session ID>","activity":"running","event":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{...}}}
+{"type":"permission","sessionId":"<Session ID>","activity":"needs_you","card":{"id":"...","sessionId":"...","toolName":"Bash","toolInput":{...}}}
+{"type":"permission_resolved","sessionId":"<Session ID>","activity":"running","cardId":"...","decision":"allow"}
 ```
 
-`event` 是 Claude Code hook 的原始字段；`activity` 是事件处理后的 **Activity**。每帧只广播给匹配的订阅者；慢客户端丢帧，页面用 5 秒 Timeline 对账补齐。
+`hook` 帧的 `event` 是 Claude Code hook 的原始字段；`activity` 是事件处理后的 **Activity**。`permission` 与 `permission_resolved` 是权限卡片挂起与解决的通知。每帧只广播给匹配的订阅者；慢客户端丢帧，页面用 5 秒 Timeline 对账补齐。
 
 ## 8. HTTP API
 
-除 `/api/login` 外，所有 `/api/` 路由都要求 cookie。
+除 `/api/login` 外，所有 `/api/` 路由都要求 cookie。唯一例外是 `POST /api/hooks/{session}/{token}`：它由 Claude Code 调用，用 URL 路径里的 per-session token 鉴权，而不是 cookie（仍只接受 loopback `RemoteAddr`，见 §11）。
 
 | 方法 | 路径 | 请求 / 结果 |
 | --- | --- | --- |
@@ -223,7 +225,6 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - 实时项（`liveItems`）按会话保留最新 200 条，避免长会话无限增长；它们会在下一次 **Transcript** 对账后并入历史或被去重。
 - `GET /api/sessions/{id}/timeline` 的最新页新增 additive 的 `liveItems`：hook 项若已有同 `tool_use_id` 的 **Transcript** 卡片，就在原卡片上更新 status/result（不重复），用户 prompt 按文本去重；其余放入 `liveItems`。更旧页保持纯 **Transcript**，分页游标语义不变。
 - workspace trust：只读 `~/.claude.json`（遵守 `CLAUDE_CONFIG_DIR`）中 `projects["<abs path>"].hasTrustDialogAccepted`，先精确匹配 cwd，再向父目录查找；解析结果按配置文件路径 + mtime + size 缓存，避免每次列表刷新重复读取大文件；绝不写全局配置。
-- 失败策略 fail-open：settings 写入失败或 hook 服务不可达时 Session 照常运行，页面提示去终端处理；权限卡片（#25）届时回落到原生弹窗。
 
 ### Timeline
 
