@@ -1308,6 +1308,12 @@ promptForm.classList.remove('hidden');
     const kind = currentKind;
     const key = currentKey;
     const managedId = currentId;
+    // currentKey is the DOM key ('o:<claudeSessionId>'). The observed API route
+    // takes the bare Claude Session ID, so never send the prefixed key there.
+    const observedId = kind === 'observed' && currentObserved
+      ? currentObserved.claudeSessionId
+      : '';
+    if (kind === 'observed' && !observedId) return;
     const seq = ++timelineSeq;
     timelineLoading = true;
     timelineError = '';
@@ -1316,7 +1322,7 @@ promptForm.classList.remove('hidden');
     const params = new URLSearchParams({ limit: '100' });
     if (older && timelineBefore > 0) params.set('before', String(timelineBefore));
     const url = kind === 'observed'
-      ? '/api/observed/' + encodeURIComponent(key) + '/timeline?' + params.toString()
+      ? '/api/observed/' + encodeURIComponent(observedId) + '/timeline?' + params.toString()
       : '/api/sessions/' + encodeURIComponent(managedId) + '/timeline?' + params.toString();
 
     try {
