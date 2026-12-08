@@ -31,6 +31,7 @@
   const titleEl = el('title');
   const subtitleEl = el('subtitle');
   const badgeEl = el('badge');
+  const btnResume = el('btn-resume');
   const btnTerminal = el('btn-terminal');
   const btnSessionMenu = el('btn-session-menu');
   const sessionMenu = el('session-menu');
@@ -62,6 +63,8 @@
   const overviewNeedsCount = el('overview-needs-count');
   const overviewRunningCount = el('overview-running-count');
   const overviewRecentCount = el('overview-recent-count');
+  const overviewObserved = el('overview-observed');
+  const overviewObservedCount = el('overview-observed-count');
 
   const sessionView = el('session-view');
   const hooksHintEl = el('hooks-hint');
@@ -72,6 +75,7 @@
   const timelineItemsEl = el('timeline-items');
   const timelineMoreEl = el('timeline-more');
   const timelineStatusEl = el('timeline-status');
+  const observedNoteEl = el('observed-note');
 
   const promptForm = el('prompt-form');
   const promptInput = el('prompt-input');
@@ -90,9 +94,18 @@
   // ---------- state ----------
 
   let sessions = [];
+  // observed is the read-only list of external Claude Code sessions. It shares
+  // the sidebar/overview tree with managed Sessions but has no PTY, no
+  // rename/restart/close, and no Prompt Box.
+  let observed = [];
   let roots = [];
   let currentId = null;
   let currentSession = null;
+  // currentKind is 'managed' or 'observed'; currentKey is 'm:<id>' or
+  // 'o:<claudeSessionId>'. currentId stays the managed Session id.
+  let currentKind = null;
+  let currentKey = null;
+  let currentObserved = null;
 
   let socket = null;
   let inReplay = false;
@@ -251,6 +264,26 @@
     document.title = title;
   }
 
+  function observedName(o) {
+    return o.name || basename(o.cwd) || '外部会话';
+  }
+
+  function observedMeta(o) {
+    let text = 'Observed · 只读';
+    const rel = relativeTime(o.updatedAt);
+    if (rel) text += ' · ' + rel;
+    if (o.active) text += ' · 最近仍在写入';
+    return text;
+  }
+
+  function managedKey(s) {
+    return 'm:' + s.id;
+  }
+
+  function isActive(kind, key) {
+    return currentKind === kind && currentKey === key;
+  }
+
   async function api(path, options) {
     const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, options));
     if (res.status === 204) return null;
@@ -309,13 +342,15 @@
 
   async function boot() {
     try {
-      const [list, rootInfo] = await Promise.all([
+      const [list, observedList, rootInfo] = await Promise.all([
         api('/api/sessions'),
+        api('/api/observed'),
         api('/api/roots').catch(() => ({ roots: [] }))
       ]);
       roots = (rootInfo && rootInfo.roots) || [];
       showApp();
       sessions = list || [];
+      observed = observedList || [];
       updateCwdOptions();
       showOverview();
       loadClaudeInfo();
@@ -387,7 +422,7 @@
   function updateCwdOptions() {
     const seen = new Set();
     newCwdList.textContent = '';
-    for (const dir of roots.concat(sessions.map((s) => s.cwd))) {
+    for (const dir of roots.concat(sessions.map((s) => s.cwd), observed.map((o) => o.cwd))) {
       if (!dir || seen.has(dir)) continue;
       seen.add(dir);
       const option = document.createElement('option');
@@ -407,26 +442,58 @@
     }
   }
 
+  function allEntries() {
+    const entries = [];
+    for (const s of sessions) {
+      entries.push({
+        kind: 'managed',
+        session: s,
+        cwd: s.cwd || '未知目录',
+        name: s.name || '',
+        updatedAt: s.lastOutputAt || s.createdAt
+      });
+    }
+    for (const o of observed) {
+      entries.push({
+        kind: 'observed',
+        session: o,
+        cwd: o.cwd || '未知目录',
+        name: observedName(o),
+        updatedAt: o.updatedAt
+      });
+    }
+    return entries;
+  }
+
   function groupSessions(list) {
     const groups = new Map();
-    for (const s of list) {
-      const key = s.cwd || '未知目录';
+    for (const e of list) {
+      const key = e.cwd || '未知目录';
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(s);
+      groups.get(key).push(e);
     }
     return Array.from(groups.entries())
       .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([cwd, items]) => [cwd, items.sort((a, b) => a.name.localeCompare(b.name))]);
+      .map(([cwd, items]) => [cwd, items.sort((a, b) => {
+        // Managed Sessions come first; within each kind, name/time order keeps
+        // the tree stable across the 5-second refresh.
+        if (a.kind !== b.kind) return a.kind === 'managed' ? -1 : 1;
+        if (a.kind === 'observed') {
+          const byTime = Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || '');
+          if (byTime) return byTime;
+        }
+        return a.name.localeCompare(b.name);
+      })]);
   }
 
   function renderSidebar() {
     sessionGroups.textContent = '';
-    if (!sessions.length) {
+    if (!sessions.length && !observed.length) {
       const empty = make('p', 'sidebar-empty', '还没有会话。点击上面的「新建会话」。');
       sessionGroups.appendChild(empty);
       return;
     }
-    for (const [cwd, list] of groupSessions(sessions)) {
+    for (const [cwd, list] of groupSessions(allEntries())) {
       const group = make('div', 'cwd-group');
       const head = make('div', 'cwd-head');
       head.title = cwd;
@@ -435,14 +502,17 @@
       group.appendChild(head);
 
       const ul = make('ul', 'session-rows');
-      for (const s of list) ul.appendChild(renderSessionRow(s));
+      for (const e of list) {
+        ul.appendChild(e.kind === 'managed' ? renderSessionRow(e.session) : renderObservedRow(e.session));
+      }
       group.appendChild(ul);
       sessionGroups.appendChild(group);
     }
   }
 
   function renderSessionRow(s) {
-    const li = make('li', 'session-item' + (s.id === currentId ? ' active' : ''));
+    const active = isActive('managed', managedKey(s));
+    const li = make('li', 'session-item' + (active ? ' active' : ''));
     const body = make('button', 'row-main');
     body.type = 'button';
     const top = make('span', 'row-top');
@@ -463,6 +533,22 @@
     closeBtn.classList.add('danger');
     actions.appendChild(closeBtn);
     li.appendChild(actions);
+    return li;
+  }
+
+  function renderObservedRow(o) {
+    const active = isActive('observed', 'o:' + o.claudeSessionId);
+    const li = make('li', 'session-item observed' + (active ? ' active' : ''));
+    const body = make('button', 'row-main');
+    body.type = 'button';
+    const top = make('span', 'row-top');
+    top.appendChild(make('span', 'dot observed'));
+    top.appendChild(make('span', 'row-name', observedName(o)));
+    top.appendChild(make('span', 'row-flag', '只读'));
+    body.appendChild(top);
+    body.appendChild(make('span', 'row-meta', observedMeta(o)));
+    body.addEventListener('click', () => selectObserved(o));
+    li.appendChild(body);
     return li;
   }
 
@@ -494,10 +580,40 @@
     fillOverviewGroup(overviewNeeds, overviewNeedsCount, needs, '没有需要你处理的会话');
     fillOverviewGroup(overviewRunning, overviewRunningCount, running, '没有运行中的会话');
     fillOverviewGroup(overviewRecent, overviewRecentCount, recent, '还没有结束的会话');
-    overviewCountEl.textContent = sessions.length
-      ? sessions.length + ' 个会话'
+    renderOverviewObserved();
+    const total = sessions.length + observed.length;
+    overviewCountEl.textContent = total
+      ? sessions.length + ' 个会话' + (observed.length ? ' · ' + observed.length + ' 个观察会话' : '')
       : '还没有会话';
     updateDocumentTitle();
+  }
+
+  function renderOverviewObserved() {
+    overviewObserved.textContent = '';
+    overviewObservedCount.textContent = String(observed.length);
+    if (!observed.length) {
+      overviewObserved.appendChild(make('p', 'group-empty', '没有外部观察会话'));
+      return;
+    }
+    for (const o of observed) overviewObserved.appendChild(renderObservedCard(o));
+  }
+
+  function renderObservedCard(o) {
+    const active = isActive('observed', 'o:' + o.claudeSessionId);
+    const card = make('article', 'overview-card observed-card' + (active ? ' active' : ''));
+    const top = make('div', 'card-top');
+    top.appendChild(make('span', 'dot observed'));
+    top.appendChild(make('h3', 'card-name', observedName(o)));
+    top.appendChild(make('span', 'card-state observed', '只读'));
+    card.appendChild(top);
+    card.appendChild(make('p', 'card-cwd', o.cwd || '未知目录'));
+    card.appendChild(make('p', 'card-meta', observedMeta(o)));
+    const actions = make('div', 'card-actions');
+    actions.appendChild(miniButton('以 resume 继续', () => takeOverObserved(o)));
+    card.appendChild(actions);
+    card.addEventListener('click', () => selectObserved(o));
+    actions.addEventListener('click', (ev) => ev.stopPropagation());
+    return card;
   }
 
   function fillOverviewGroup(container, countEl, list, emptyText) {
@@ -511,7 +627,7 @@
   }
 
   function renderOverviewCard(s) {
-    const card = make('article', 'overview-card' + (s.id === currentId ? ' active' : ''));
+    const card = make('article', 'overview-card' + (isActive('managed', managedKey(s)) ? ' active' : ''));
     const top = make('div', 'card-top');
     top.appendChild(make('span', 'dot ' + s.state));
     top.appendChild(make('h3', 'card-name', s.name));
@@ -586,14 +702,44 @@
     }
   }
 
+  // takeOverObserved is the only way an Observed Session becomes writable. It
+  // always creates a NEW Managed Session with --resume; it never attaches to or
+  // signals the original claude process, which may still be running.
+  async function takeOverObserved(o) {
+    sessionError.textContent = '';
+    let warning = '这会新建一个托管会话并用 --resume 继续同一个对话，不会直接接管原进程。';
+    warning += '\n\n原 claude 进程可能仍在运行；同时恢复同一对话可能产生冲突。';
+    if (o.active) {
+      warning += '\n该会话最近仍在写入，很可能确实还在运行，风险更高。建议先关闭原进程。';
+    }
+    if (!window.confirm('以 resume 继续观察会话 “' + observedName(o) + '”？\n\n' + warning)) return;
+    try {
+      const created = await api('/api/observed/' + encodeURIComponent(o.claudeSessionId) + '/resume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: o.name || '' })
+      });
+      await refreshSessions();
+      const picked = sessions.find((x) => x.id === created.id) || created;
+      selectSession(picked);
+    } catch (err) {
+      if (!handleAuthError(err)) sessionError.textContent = err.message;
+    }
+  }
+
   async function refreshSessions() {
     try {
-      const list = await api('/api/sessions');
+      const [list, observedList] = await Promise.all([
+        api('/api/sessions'),
+        api('/api/observed')
+      ]);
       sessions = list || [];
+      observed = observedList || [];
       updateCwdOptions();
       renderSidebar();
-      if (currentId) {
-        const cur = sessions.find((x) => x.id === currentId);
+      renderOverview();
+      if (currentKind === 'managed' && currentId) {
+        const cur = sessions.find((s) => s.id === currentId);
         if (!cur) {
           showOverview();
         } else {
@@ -603,8 +749,16 @@
           // If a card is waiting but this page missed its event, restore it.
           if (cur.activity === 'needs_you' && !permissionCards.length) loadPermissions(cur.id);
         }
-      } else {
-        renderOverview();
+      } else if (currentKind === 'observed' && currentKey) {
+        const cur = observed.find((o) => 'o:' + o.claudeSessionId === currentKey);
+        if (!cur) {
+          // The session was taken over elsewhere; its next refresh no longer
+          // includes it. Returning to the overview avoids showing stale data.
+          showOverview();
+        } else {
+          currentObserved = cur;
+          updateObservedHeader(cur);
+        }
       }
       updateDocumentTitle();
     } catch (err) {
@@ -616,7 +770,7 @@
     stopPolling();
     pollTimer = setInterval(async () => {
       await refreshSessions();
-      if (currentId && !timelineOlderLoaded && !timelineLoading) {
+      if (currentKey && !timelineOlderLoaded && !timelineLoading) {
         loadTimeline(false);
       }
     }, 5000);
@@ -640,10 +794,13 @@
     btnBack.classList.remove('hidden');
     btnTerminal.classList.remove('hidden');
     btnSessionMenu.classList.remove('hidden');
+    btnResume.classList.add('hidden');
     sessionRename.classList.remove('hidden');
     sessionClose.classList.remove('hidden');
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
+promptForm.classList.remove('hidden');
+    observedNoteEl.classList.add('hidden');
     renderHooksHint(s);
     renderPermissions();
     updateDocumentTitle();
@@ -669,6 +826,35 @@
     hooksHintEl.classList.toggle('hidden', !text);
   }
 
+  // An Observed Session is read-only: no terminal, no Prompt Box and no
+  // rename/restart/close. The only action is an explicit resume takeover.
+  function updateObservedHeader(o) {
+    titleEl.textContent = observedName(o);
+    subtitleEl.textContent = o.cwd || '未知目录';
+    subtitleEl.title = o.cwd || '';
+    badgeEl.classList.remove('hidden');
+    badgeEl.textContent = 'Observed · 只读' + (o.active ? ' · 最近仍在写入' : '');
+    badgeEl.className = 'badge observed';
+
+    btnBack.classList.remove('hidden');
+    btnTerminal.classList.add('hidden');
+    btnSessionMenu.classList.add('hidden');
+    btnResume.classList.remove('hidden');
+    sessionRename.classList.add('hidden');
+    sessionClose.classList.add('hidden');
+    sessionRestart.classList.add('hidden');
+    sessionFresh.classList.add('hidden');
+    promptForm.classList.add('hidden');
+    observedNoteEl.classList.remove('hidden');
+    observedNoteEl.textContent = o.active
+      ? '这是观察会话，只读；最近仍有写入，原进程可能仍在运行。需要继续时点击「以 resume 继续」。'
+      : '这是观察会话，只读。需要继续时点击「以 resume 继续」创建托管会话。';
+    hooksHintEl.classList.add('hidden');
+    // Observed Sessions have no hooks or Attach PTY, so approval cards never
+    // apply; hide a shelf left over from the previous managed Session.
+    renderPermissions();
+  }
+
   // ---------- views ----------
 
   function saveDraft() {
@@ -680,14 +866,32 @@
     autoGrowPrompt();
   }
 
+  function resetTimelineState() {
+    timelineSeq++;
+    timelineItems = [];
+    liveItems = [];
+    permissionCards = [];
+    resolvedPermissionIDs = new Set();
+    clearPermissionNote();
+    timelineBefore = 0;
+    timelineHasMore = false;
+    timelineOlderLoaded = false;
+    timelineUnavailable = false;
+    timelineReason = '';
+    timelineError = '';
+    timelineLoading = false;
+    toolOpenState = new Map();
+    thinkingOpenState = new Map();
+  }
+
   function showOverview() {
     saveDraft();
     currentId = null;
     currentSession = null;
-    permissionCards = [];
-    resolvedPermissionIDs = new Set();
-    clearPermissionNote();
-    timelineSeq++;
+    currentKind = null;
+    currentKey = null;
+    currentObserved = null;
+    resetTimelineState();
     closeTerminal();
     disconnect();
     closeMenus();
@@ -696,7 +900,9 @@
     btnBack.classList.add('hidden');
     btnTerminal.classList.add('hidden');
     btnSessionMenu.classList.add('hidden');
+    btnResume.classList.add('hidden');
     badgeEl.classList.add('hidden');
+    observedNoteEl.classList.add('hidden');
     subtitleEl.textContent = '';
     titleEl.textContent = '总览';
     promptError.textContent = '';
@@ -706,26 +912,15 @@
 
   function selectSession(s) {
     if (!s) return;
-    if (currentId && currentId !== s.id) saveDraft();
-    const changed = currentId !== s.id;
+    if (currentKind === 'managed' && currentId && currentId !== s.id) saveDraft();
+    const changed = currentKind !== 'managed' || currentId !== s.id;
+    currentKind = 'managed';
+    currentKey = managedKey(s);
     currentId = s.id;
     currentSession = s;
+    currentObserved = null;
     if (changed) {
-      timelineSeq++;
-      timelineItems = [];
-      liveItems = [];
-      permissionCards = [];
-      resolvedPermissionIDs = new Set();
-      clearPermissionNote();
-      timelineBefore = 0;
-      timelineHasMore = false;
-      timelineOlderLoaded = false;
-      timelineUnavailable = false;
-      timelineReason = '';
-      timelineError = '';
-      timelineLoading = false;
-      toolOpenState = new Map();
-      thinkingOpenState = new Map();
+      resetTimelineState();
       restoreDraft(s.id);
     }
     overviewEl.classList.add('hidden');
@@ -737,6 +932,31 @@
     loadTimeline(false);
     connect(s.id);
     loadPermissions(s.id);
+    closeDrawer();
+  }
+
+  // selectObserved opens the read-only Timeline. It deliberately does not
+  // connect the Attach WebSocket and hides the Prompt Box and managed-session
+  // actions.
+  function selectObserved(o) {
+    if (!o) return;
+    if (currentKind === 'managed' && currentId) saveDraft();
+    const changed = currentKind !== 'observed' || currentKey !== 'o:' + o.claudeSessionId;
+    currentKind = 'observed';
+    currentKey = 'o:' + o.claudeSessionId;
+    currentId = null;
+    currentSession = null;
+    currentObserved = o;
+    if (changed) resetTimelineState();
+    disconnect();
+    closeTerminal();
+    overviewEl.classList.add('hidden');
+    sessionView.classList.remove('hidden');
+    updateObservedHeader(o);
+    renderSidebar();
+    renderOverview();
+    renderTimeline();
+    loadTimeline(false);
     closeDrawer();
   }
 
@@ -767,6 +987,9 @@
   }
 
   btnBack.addEventListener('click', showOverview);
+  btnResume.addEventListener('click', () => {
+    if (currentObserved) takeOverObserved(currentObserved);
+  });
   btnTerminal.addEventListener('click', () => {
     if (terminalOpen) closeTerminal();
     else showTerminal();
@@ -875,7 +1098,7 @@
       closeTerminal();
       return;
     }
-    if (currentId) showOverview();
+    if (currentKind) showOverview();
   });
 
   // ---------- new session ----------
@@ -1080,9 +1303,11 @@
   }
 
   async function loadTimeline(older) {
-    if (!currentId || timelineLoading) return;
+    if (!currentKind || !currentKey || timelineLoading) return;
     if (older && timelineBefore <= 0) return;
-    const id = currentId;
+    const kind = currentKind;
+    const key = currentKey;
+    const managedId = currentId;
     const seq = ++timelineSeq;
     timelineLoading = true;
     timelineError = '';
@@ -1090,10 +1315,13 @@
 
     const params = new URLSearchParams({ limit: '100' });
     if (older && timelineBefore > 0) params.set('before', String(timelineBefore));
+    const url = kind === 'observed'
+      ? '/api/observed/' + encodeURIComponent(key) + '/timeline?' + params.toString()
+      : '/api/sessions/' + encodeURIComponent(managedId) + '/timeline?' + params.toString();
 
     try {
-      const tl = await api('/api/sessions/' + encodeURIComponent(id) + '/timeline?' + params.toString());
-      if (seq !== timelineSeq || currentId !== id) return;
+      const tl = await api(url);
+      if (seq !== timelineSeq || currentKind !== kind || currentKey !== key) return;
       timelineUnavailable = !!tl.unavailable;
       timelineReason = tl.reason || '';
       const items = tl.items || [];
@@ -1151,7 +1379,10 @@
 
     if (!timelineItems.length && !liveItems.length) {
       if (!timelineUnavailable) {
-        timelineItemsEl.appendChild(make('p', 'timeline-empty', '暂无时间线。Prompt Box 发送的内容会出现在这里。'));
+        const empty = currentKind === 'observed'
+          ? '这个观察会话还没有可读的时间线。'
+          : '暂无时间线。Prompt Box 发送的内容会出现在这里。';
+        timelineItemsEl.appendChild(make('p', 'timeline-empty', empty));
       }
     } else {
       const frag = document.createDocumentFragment();

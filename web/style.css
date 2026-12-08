@@ -318,6 +318,17 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.row-flag {
+  flex: 0 0 auto;
+  color: var(--accent-strong);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+.session-item.observed .row-main { padding-right: 10px; }
+.session-item.observed .row-name { color: var(--muted); }
 .row-actions {
   position: absolute;
   top: 6px;
@@ -426,6 +437,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .badge.running { color: var(--ok); }
 .badge.attached { color: var(--accent-strong); }
 .badge.exited { color: var(--faint); }
+.badge.observed { color: var(--accent-strong); }
 .topbar-actions { display: flex; align-items: center; gap: 5px; margin-left: auto; flex: 0 0 auto; }
 
 .dropdown { position: relative; }
@@ -555,6 +567,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .card-state.running { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .card-state.attached { color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.card-state.observed { color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .card-cwd {
   margin: 0;
   font-family: var(--mono-font);
@@ -571,6 +584,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dot.running { background: var(--ok); box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 65%, transparent); }
 .dot.attached { background: var(--accent); }
 .dot.exited { background: var(--faint); }
+.dot.observed { background: transparent; border: 1px solid var(--accent); }
+
+.overview-card.observed-card { border-style: dashed; }
+button.resume-btn {
+  padding: 6px 11px;
+  font-size: 12px;
+  white-space: nowrap;
+}
 
 /* ---------- session view + timeline ---------- */
 
@@ -661,6 +682,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   gap: 14px;
 }
 .timeline-empty { text-align: center; color: var(--faint); padding: 56px 16px; font-size: 13px; }
+.observed-note {
+  max-width: 880px;
+  margin: 0 auto 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
 
 .msg {
   border: 1px solid var(--line-soft);
