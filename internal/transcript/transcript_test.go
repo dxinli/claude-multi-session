@@ -398,3 +398,77 @@ func TestReadCapsLargeResultsAndDiffs(t *testing.T) {
 		t.Fatalf("diff has %d lines, want at most %d", lines, MaxDiffLines)
 	}
 }
+
+// TestPaginateKeepsLineGroupsTogether reproduces a boundary that used to cut
+// through several items sharing one source-line Offset: the middle group was
+// returned by neither page.
+func TestPaginateKeepsLineGroupsTogether(t *testing.T) {
+	items := make([]Item, 9)
+	for i := range items {
+		items[i] = Item{Kind: "notice", Text: fmt.Sprintf("i%d", i), Offset: int64(i / 3)}
+	}
+
+	newest, hasMore, next := paginate(items, 4, 0)
+	if len(newest) != 6 {
+		t.Fatalf("newest page has %d items, want the whole offset-1 group plus offset-2: %+v", len(newest), newest)
+	}
+	if !hasMore || next != 1 {
+		t.Fatalf("newest page hasMore=%v next=%d, want true/1", hasMore, next)
+	}
+	if newest[0].Text != "i3" || newest[len(newest)-1].Text != "i8" {
+		t.Fatalf("newest page boundaries = %q..%q", newest[0].Text, newest[len(newest)-1].Text)
+	}
+
+	older, olderMore, olderNext := paginate(items, 4, next)
+	if len(older) != 3 {
+		t.Fatalf("older page has %d items, want the offset-0 group: %+v", len(older), older)
+	}
+	if olderMore || olderNext != 0 {
+		t.Fatalf("older page hasMore=%v next=%d, want false/0", olderMore, olderNext)
+	}
+
+	seen := make(map[string]bool)
+	for _, it := range append(append([]Item{}, newest...), older...) {
+		seen[it.Text] = true
+	}
+	if len(seen) != len(items) {
+		t.Fatalf("pages cover %d of %d items: %v", len(seen), len(items), seen)
+	}
+}
+
+// TestReadPaginationDoesNotSplitOneLine drives the same bug through Read with a
+// real assistant line that emits text, thinking and tool_use at one offset.
+func TestReadPaginationDoesNotSplitOneLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "line-groups.jsonl")
+	lines := []string{
+		`{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"line-groups","cwd":"/work/line","message":{"role":"user","content":"问"}}`,
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"line-groups","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"答"},{"type":"thinking","thinking":"想"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"x"}}]}}`,
+		`{"type":"assistant","uuid":"a2","parentUuid":"a1","sessionId":"line-groups","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"结束"}]}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	first := readOK(t, path, 3, 0)
+	if len(first.Items) != 4 {
+		t.Fatalf("newest page has %d items, want text+thinking+tool+end: %+v", len(first.Items), first.Items)
+	}
+	if first.Items[0].Text != "答" {
+		t.Fatalf("newest page starts with %+v, want the line's text block first", first.Items[0])
+	}
+	if !first.HasMore || first.Before <= 0 {
+		t.Fatalf("newest page hasMore=%v before=%d, want an older page", first.HasMore, first.Before)
+	}
+
+	older := readOK(t, path, 3, first.Before)
+	if len(older.Items) != 1 || older.Items[0].Text != "问" {
+		t.Fatalf("older page = %+v, want the user prompt only", older.Items)
+	}
+	if older.HasMore {
+		t.Fatal("older page reports more items after the file start")
+	}
+	if total := len(first.Items) + len(older.Items); total != 5 {
+		t.Fatalf("pages cover %d items, want 5", total)
+	}
+}

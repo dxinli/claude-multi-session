@@ -289,6 +289,13 @@ func paginate(items []Item, limit int, before int64) (page []Item, hasMore bool,
 	if start < 0 {
 		start = 0
 	}
+	// One source line can emit several items with the same Offset (text,
+	// thinking, tool_use). Never split a line group across pages: move the
+	// boundary back to the group's first item. The page may exceed limit by a
+	// few items, which is preferable to dropping them.
+	for start > 0 && items[start-1].Offset == items[start].Offset {
+		start--
+	}
 	page = items[start:end]
 	hasMore = start > 0
 	if hasMore && len(page) > 0 {
