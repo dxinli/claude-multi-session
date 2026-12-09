@@ -66,6 +66,20 @@
   const overviewObserved = el('overview-observed');
   const overviewObservedCount = el('overview-observed-count');
 
+  const stageEl = el('stage');
+  const sessionTabs = el('session-tabs');
+  const btnTabNew = el('btn-tab-new');
+  const btnTheme = el('btn-theme');
+  const btnPanel = el('btn-panel');
+  const btnPanelClose = el('btn-panel-close');
+  const rightPanel = el('right-panel');
+  const sessionSearch = el('session-search');
+  const btnFocus = el('btn-focus');
+  const focusCount = el('focus-count');
+  const btnSideSettings = el('btn-side-settings');
+  const btnProjNew = el('btn-proj-new');
+  const chatAvatar = el('chat-avatar');
+
   const sessionView = el('session-view');
   const hooksHintEl = el('hooks-hint');
   const permissionShelf = el('permission-shelf');
@@ -106,6 +120,10 @@
   let currentKind = null;
   let currentKey = null;
   let currentObserved = null;
+  // sessionQuery filters the sidebar rows; the workspace tabs always show all
+  // managed Sessions.
+  let sessionQuery = '';
+  let panelVisible = true;
 
   let socket = null;
   let inReplay = false;
@@ -266,6 +284,30 @@
 
   function observedName(o) {
     return o.name || basename(o.cwd) || '观察会话';
+  }
+
+  const avatarColors = ['#ee7330', '#e7af36', '#0096b8', '#2eaf5a', '#d92e3c', '#e4429e', '#3250df', '#623be2', '#5c5c5c'];
+
+  function avatarFor(cwd) {
+    const name = basename(cwd || '') || '?';
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    const letter = name.replace(/[^A-Za-z0-9]/g, '').slice(0, 1).toUpperCase() || '?';
+    return { letter: letter, color: avatarColors[hash % avatarColors.length] };
+  }
+
+  function makeAvatar(cwd) {
+    const a = avatarFor(cwd);
+    const span = make('span', 'proj-avatar', a.letter);
+    span.style.background = a.color;
+    return span;
+  }
+
+  function setChatAvatar(cwd) {
+    if (!chatAvatar) return;
+    const a = avatarFor(cwd);
+    chatAvatar.textContent = a.letter;
+    chatAvatar.style.background = a.color;
   }
 
   function observedMeta(o) {
@@ -488,26 +530,78 @@
 
   function renderSidebar() {
     sessionGroups.textContent = '';
-    if (!sessions.length && !observed.length) {
-      const empty = make('p', 'sidebar-empty', '还没有会话。点击上面的「新建会话」。');
+    const q = sessionQuery.trim().toLowerCase();
+    const entries = allEntries().filter((e) =>
+      !q || e.name.toLowerCase().includes(q) || (e.cwd || '').toLowerCase().includes(q));
+    if (!entries.length) {
+      const empty = make('p', 'sidebar-empty',
+        (sessions.length || observed.length) ? '没有匹配的会话。' : '还没有会话。点击「新建会话」。');
       sessionGroups.appendChild(empty);
-      return;
-    }
-    for (const [cwd, list] of groupSessions(allEntries())) {
-      const group = make('div', 'cwd-group');
-      const head = make('div', 'cwd-head');
-      head.title = cwd;
-      head.appendChild(make('span', 'cwd-name', basename(cwd)));
-      head.appendChild(make('span', 'cwd-count', String(list.length)));
-      group.appendChild(head);
+    } else {
+      for (const [cwd, list] of groupSessions(entries)) {
+        const group = make('div', 'cwd-group');
+        const head = make('div', 'cwd-head');
+        head.title = cwd;
+        head.appendChild(makeAvatar(cwd));
+        head.appendChild(make('span', 'cwd-name', basename(cwd)));
+        head.appendChild(make('span', 'cwd-count', String(list.length)));
+        group.appendChild(head);
 
-      const ul = make('ul', 'session-rows');
-      for (const e of list) {
-        ul.appendChild(e.kind === 'managed' ? renderSessionRow(e.session) : renderObservedRow(e.session));
+        const ul = make('ul', 'session-rows');
+        for (const e of list) {
+          ul.appendChild(e.kind === 'managed' ? renderSessionRow(e.session) : renderObservedRow(e.session));
+        }
+        group.appendChild(ul);
+        sessionGroups.appendChild(group);
       }
-      group.appendChild(ul);
-      sessionGroups.appendChild(group);
     }
+    renderTabs();
+  }
+
+  // renderTabs draws the workspace tab strip. Every managed Session gets a tab;
+  // an observed Session that is open gets one read-only tab as well.
+  function renderTabs() {
+    if (!sessionTabs) return;
+    sessionTabs.textContent = '';
+    const tabs = [];
+    if (currentKind === 'observed' && currentObserved) tabs.push({ kind: 'observed', o: currentObserved });
+    for (const s of sessions) tabs.push({ kind: 'managed', s });
+    for (const t of tabs) {
+      const managed = t.kind === 'managed';
+      const active = managed
+        ? currentKind === 'managed' && t.s.id === currentId
+        : currentKind === 'observed' && currentObserved && t.o.claudeSessionId === currentObserved.claudeSessionId;
+      const tab = make('div', 'session-tab' + (active ? ' active' : '') + (managed ? '' : ' observed-tab'));
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.tabIndex = 0;
+      tab.title = managed ? (t.s.name + ' — ' + t.s.cwd) : (observedName(t.o) + ' — ' + (t.o.cwd || ''));
+      tab.appendChild(makeAvatar(managed ? t.s.cwd : t.o.cwd));
+      tab.appendChild(make('span', 'tab-name', managed ? t.s.name : observedName(t.o)));
+      if (managed) {
+        const x = make('span', 'tab-close', '×');
+        x.title = '关闭会话';
+        x.addEventListener('click', (ev) => { ev.stopPropagation(); closeSession(t.s); });
+        tab.appendChild(x);
+      }
+      tab.addEventListener('click', () => { managed ? selectSession(t.s) : selectObserved(t.o); });
+      tab.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tab.click(); }
+      });
+      sessionTabs.appendChild(tab);
+    }
+    const needs = sessions.filter((s) => s.activity === 'needs_you').length;
+    if (focusCount) {
+      focusCount.textContent = String(needs);
+      focusCount.classList.toggle('hidden', needs === 0);
+    }
+    if (btnFocus) btnFocus.classList.toggle('active', !currentId && currentKind !== 'observed');
+  }
+
+  function applyPanelVisibility() {
+    if (!stageEl) return;
+    stageEl.classList.toggle('panel-hidden', !panelVisible);
+    if (btnPanel) btnPanel.setAttribute('aria-pressed', panelVisible ? 'true' : 'false');
   }
 
   function renderSessionRow(s) {
@@ -896,7 +990,10 @@ hooksHintEl.classList.add('hidden');
     disconnect();
     closeMenus();
     overviewEl.classList.remove('hidden');
+    stageEl.classList.add('hidden');
+    stageEl.classList.remove('observed');
     sessionView.classList.add('hidden');
+    setChatAvatar('claude-multi-session');
     btnBack.classList.add('hidden');
     btnTerminal.classList.add('hidden');
     btnSessionMenu.classList.add('hidden');
@@ -924,6 +1021,10 @@ hooksHintEl.classList.add('hidden');
       restoreDraft(s.id);
     }
     overviewEl.classList.add('hidden');
+    stageEl.classList.remove('hidden');
+    stageEl.classList.remove('observed');
+    applyPanelVisibility();
+    setChatAvatar(s.cwd);
     sessionView.classList.remove('hidden');
     updateHeader(s);
     renderSidebar();
@@ -951,6 +1052,9 @@ hooksHintEl.classList.add('hidden');
     disconnect();
     closeTerminal();
     overviewEl.classList.add('hidden');
+    stageEl.classList.remove('hidden');
+    stageEl.classList.add('observed');
+    setChatAvatar(o.cwd);
     sessionView.classList.remove('hidden');
     updateObservedHeader(o);
     renderSidebar();
@@ -995,6 +1099,47 @@ hooksHintEl.classList.add('hidden');
     else showTerminal();
   });
   btnTerminalClose.addEventListener('click', closeTerminal);
+
+  // ---------- workspace chrome ----------
+
+  btnTheme.addEventListener('click', () => {
+    setAppearance({ theme: appearance.theme === 'light' ? 'dark' : 'light' });
+  });
+  btnPanel.addEventListener('click', () => {
+    panelVisible = !panelVisible;
+    applyPanelVisibility();
+  });
+  btnPanelClose.addEventListener('click', () => {
+    panelVisible = false;
+    applyPanelVisibility();
+  });
+  btnFocus.addEventListener('click', showOverview);
+  btnSideSettings.addEventListener('click', openSettings);
+  btnTabNew.addEventListener('click', openNewForm);
+  btnProjNew.addEventListener('click', openNewForm);
+  sessionSearch.addEventListener('input', () => {
+    sessionQuery = sessionSearch.value;
+    renderSidebar();
+  });
+  for (const tab of document.querySelectorAll('.rp-tab')) {
+    tab.addEventListener('click', () => {
+      for (const t of document.querySelectorAll('.rp-tab')) {
+        const on = t === tab;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      for (const view of document.querySelectorAll('.rp-view')) {
+        view.classList.toggle('hidden', view.id !== 'rp-' + tab.dataset.rp);
+      }
+    });
+  }
+  applyPanelVisibility();
+
+  function openNewForm() {
+    if (newForm.classList.contains('hidden')) btnNew.click();
+    if (window.innerWidth <= 1023) openDrawer();
+    newCwd.focus();
+  }
 
   // ---------- drawer and menus ----------
 
@@ -2370,14 +2515,14 @@ hooksHintEl.classList.add('hidden');
   let appearance = loadAppearance();
 
   function loadAppearance() {
-    const defaults = { theme: 'dark', fontSize: 14, cursorBlink: true, fontFamily: 'jetbrains' };
+    const defaults = { theme: 'light', fontSize: 14, cursorBlink: true, fontFamily: 'jetbrains' };
     let saved = {};
     try {
       saved = JSON.parse(localStorage.getItem(settingsKey)) || {};
     } catch (e) { /* storage unavailable or corrupt: use defaults */ }
     const fontSize = Number(saved.fontSize);
     return {
-      theme: saved.theme === 'light' ? 'light' : 'dark',
+      theme: saved.theme === 'dark' ? 'dark' : defaults.theme,
       fontSize: Number.isInteger(fontSize) && fontSize >= fontSizeMin && fontSize <= fontSizeMax
         ? fontSize : defaults.fontSize,
       cursorBlink: saved.cursorBlink !== false,

@@ -13,18 +13,18 @@
 
   const THEMES = {
     dark: {
-      background: '#191613',
-      foreground: '#f3ece5',
-      cursor: '#d97757',
-      cursorAccent: '#191613',
-      selectionBackground: 'rgba(217, 119, 87, 0.35)'
+      background: '#161616',
+      foreground: '#fafafa',
+      cursor: '#fafafa',
+      cursorAccent: '#161616',
+      selectionBackground: 'rgba(255, 255, 255, 0.2)'
     },
     light: {
-      background: '#fbf8f3',
-      foreground: '#2b241f',
-      cursor: '#c05a38',
+      background: '#ffffff',
+      foreground: '#161616',
+      cursor: '#161616',
       cursorAccent: '#ffffff',
-      selectionBackground: 'rgba(192, 90, 56, 0.25)'
+      selectionBackground: 'rgba(0, 0, 0, 0.16)'
     }
   };
 
@@ -40,7 +40,7 @@
       // only does it when convertEol is on.
       convertEol: true,
       scrollback: 5000,
-      theme: THEMES[initial.theme] || THEMES.dark
+      theme: THEMES[initial.theme] || THEMES.light
     });
 
     const fitAddon = new FitAddon.FitAddon();
