@@ -341,3 +341,17 @@ func TestEmptyRepository(t *testing.T) {
 		t.Fatalf("untracked diff = %+v", d)
 	}
 }
+
+func TestDiffStagedFileInUnbornRepository(t *testing.T) {
+	dir := newRepo(t)
+	writeFile(t, dir, "first.txt", "hello\n")
+	runGit(t, dir, "add", "-A")
+
+	d, err := runner().Diff(context.Background(), dir, "first.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Available || !strings.Contains(d.Patch, "+hello") {
+		t.Fatalf("diff = %+v, want the added file as a new-file patch", d)
+	}
+}

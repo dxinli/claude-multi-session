@@ -480,11 +480,17 @@ func (r *Runner) Diff(ctx context.Context, dir, path string) (Diff, error) {
 	if _, _, _, err := r.exec(ctx, root, 64<<10, "ls-files", "--error-unmatch", "--", path); err == nil {
 		tracked = true
 	}
+	// An unborn HEAD has no tree to diff against, so even an added file is
+	// rendered as a new file.
+	hasHead := false
+	if _, _, _, err := r.exec(ctx, root, 64<<10, "rev-parse", "--verify", "HEAD"); err == nil {
+		hasHead = true
+	}
 
 	var out []byte
 	var stderr string
 	var truncated bool
-	if tracked {
+	if tracked && hasHead {
 		out, stderr, truncated, err = r.exec(ctx, root, maxDiffBytes,
 			"diff", "HEAD", "--no-color", "--no-ext-diff", "--no-renames", "--", path)
 		if err != nil && !isDiffExit(err) {
@@ -493,8 +499,8 @@ func (r *Runner) Diff(ctx context.Context, dir, path string) (Diff, error) {
 			return d, nil
 		}
 	} else {
-		// Untracked: `git diff --no-index` exits 1 when files differ, which is
-		// the normal case here.
+		// Untracked (or no HEAD): `git diff --no-index` exits 1 when files
+		// differ, which is the normal case here.
 		out, stderr, truncated, err = r.exec(ctx, root, maxDiffBytes,
 			"diff", "--no-index", "--no-color", "--", os.DevNull, path)
 		if err != nil && !isDiffExit(err) {
