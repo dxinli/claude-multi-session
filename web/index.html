@@ -83,25 +83,6 @@
             <path d="M13 15h4"></path>
           </svg>
         </button>
-        <div class="dropdown">
-          <button id="btn-settings" class="icon-btn gear" title="设置" aria-label="设置"
-                  aria-haspopup="menu" aria-expanded="false" aria-controls="menu-pop">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
-                   stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0-.33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-          </button>
-          <div id="menu-pop" class="menu-pop hidden" role="menu" aria-label="设置">
-            <button id="menu-appearance" class="menu-item" role="menuitem">外观</button>
-            <button id="menu-update" class="menu-item" role="menuitem">更新 claude</button>
-            <div class="menu-sep" role="separator"></div>
-            <div class="menu-row">
-              <span class="menu-label">关于</span>
-              <span id="claude-version" class="claude-version" title="">claude …</span>
-            </div>
-          </div>
-        </div>
       </div>
     </header>
 
@@ -269,21 +250,22 @@
             </div>
 
             <form id="prompt-form" class="composer">
-              <div class="composer-toolbar" aria-hidden="true">
-                <button type="button" class="tool-btn" title="粗体"><b>B</b></button>
-                <button type="button" class="tool-btn" title="斜体"><i>I</i></button>
-                <button type="button" class="tool-btn" title="代码">&lt;/&gt;</button>
-                <button type="button" class="tool-btn" title="图片">▧</button>
-                <button type="button" class="tool-btn" title="链接">⌁</button>
-                <button type="button" class="tool-btn" title="列表">≡</button>
+              <div id="command-pop" class="command-pop hidden" role="listbox" aria-label="命令补全">
+                <div id="command-list" class="command-list"></div>
               </div>
-              <textarea id="prompt-input" rows="1" placeholder="Ask Claude…（Enter 发送，Shift+Enter 换行）" title="Enter 发送，Shift+Enter 换行" aria-label="Prompt（Enter 发送，Shift+Enter 换行）"></textarea>
+              <div class="composer-toolbar">
+                <button type="button" class="tool-btn" data-md="bold" title="粗体"><b>B</b></button>
+                <button type="button" class="tool-btn" data-md="italic" title="斜体"><i>I</i></button>
+                <button type="button" class="tool-btn" data-md="code" title="行内代码">&lt;/&gt;</button>
+                <button type="button" class="tool-btn" data-md="link" title="链接">⌁</button>
+                <button type="button" class="tool-btn" data-md="list" title="列表">≡</button>
+              </div>
+              <textarea id="prompt-input" rows="1" placeholder="Ask Claude…（Enter 发送，Shift+Enter 换行，/ 查看命令）" title="Enter 发送，Shift+Enter 换行，/ 查看命令" aria-label="Prompt（Enter 发送，Shift+Enter 换行，/ 查看命令）"></textarea>
               <div class="composer-bar">
-                <button type="button" class="chip square" title="附件" aria-label="附件">＋</button>
-                <button type="button" class="chip" title="模式"><span class="chip-dot"></span>Ask <span class="chev">⌄</span></button>
-                <button type="button" class="chip" title="模型"><span class="chip-star">✳</span>Default <span class="chev">⌄</span></button>
+                <button type="button" id="chip-mode" class="chip" title="切换权限模式（和终端里的 Shift+Tab 相同）"><span class="chip-dot"></span><span id="chip-mode-label">Ask</span> <span class="chev">⌄</span></button>
+                <button type="button" id="chip-model" class="chip" title="在终端中打开模型选择器"><span class="chip-star">✳</span><span id="chip-model-label">模型</span> <span class="chev">⌄</span></button>
                 <span class="composer-spacer"></span>
-                <span class="ctx-meter" title="上下文">20%</span>
+                <button type="button" id="ctx-meter" class="ctx-meter" title="最近一次请求的上下文 token；点击在终端打开 /context">—</button>
                 <button id="prompt-send" type="submit" class="send" title="发送" aria-label="发送">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -293,15 +275,18 @@
               </div>
               <p id="prompt-error" class="error prompt-error"></p>
               <div class="composer-foot">
-                <span id="composer-branch" class="branch">main</span>
-                <span class="diffstat"><span class="add">+0</span> <span class="del">-0</span></span>
+                <span id="composer-branch" class="branch">—</span>
+                <span class="diffstat"><span id="composer-add" class="add">+0</span> <span id="composer-del" class="del">-0</span></span>
               </div>
             </form>
           </section>
 
+          <div id="rp-splitter" class="splitter rp-splitter" role="separator"
+               aria-orientation="vertical" aria-label="调整右栏宽度" tabindex="0"></div>
+
           <aside id="right-panel" class="right-panel" aria-label="文件与变更">
             <div class="rp-tabs" role="tablist" aria-label="右栏">
-              <button type="button" class="rp-tab active" data-rp="changes" role="tab" aria-selected="true">changes <span id="rp-changes-count" class="rp-count">3</span></button>
+              <button type="button" class="rp-tab active" data-rp="changes" role="tab" aria-selected="true">changes <span id="rp-changes-count" class="rp-count">0</span></button>
               <button type="button" class="rp-tab" data-rp="files" role="tab" aria-selected="false">files</button>
               <button type="button" class="rp-tab" data-rp="graph" role="tab" aria-selected="false">graph</button>
               <span class="rp-spacer"></span>
@@ -310,65 +295,23 @@
 
             <div id="rp-changes" class="rp-view">
               <div class="rp-bar">
-                <button type="button" class="rp-select">Session changes <span class="chev">⌄</span></button>
-                <span class="rp-stat">3 Changed files <span class="add">+19</span> <span class="del">-1</span></span>
+                <span class="rp-title">Changes</span>
+                <span id="rp-changes-stat" class="rp-stat"></span>
                 <span class="rp-spacer"></span>
-                <span class="rp-pager">2/3</span>
-                <button type="button" class="icon-only" title="上一页">‹</button>
-                <button type="button" class="icon-only" title="下一页">›</button>
-                <button type="button" class="icon-only" title="刷新">↻</button>
-                <button type="button" class="icon-only" title="下载">⤓</button>
-                <button type="button" class="icon-only" title="视图">▣</button>
-              </div>
-              <div class="commit-box">
-                <div class="commit-label">Commit message</div>
-                <div class="commit-input">Update the cart total and apply the discount</div>
-                <div class="commit-actions">
-                  <span class="checkline">☐ 0 of 3 ☐ Amend</span>
-                  <span class="rp-spacer"></span>
-                  <button type="button" class="btn-quiet">Rollback</button>
-                  <button type="button" class="btn-quiet">Commit and Push</button>
-                  <button type="button" class="btn-dark">Commit</button>
-                </div>
+                <span class="rp-hint">只读</span>
+                <button id="rp-refresh" type="button" class="icon-only" title="刷新">↻</button>
               </div>
               <div class="changes-split">
                 <div class="changes-list">
                   <div class="rp-filter">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="M16 16l4 4"></path></svg>
-                    <span>Filter files</span>
-                    <span class="rp-spacer"></span><button type="button" class="icon-only" title="列表">☰</button>
+                    <input id="changes-filter" type="search" placeholder="Filter files" aria-label="过滤变更文件">
                   </div>
-                  <div class="file-row"><span class="file-icon ts">TS</span><span class="file-name">src/cart.ts</span><span class="file-stat"><span class="add">+7</span> <span class="del">-1</span></span></div>
-                  <div class="file-row"><span class="file-icon ts">TS</span><span class="file-name">src/cart.test.ts</span><span class="file-stat"><span class="add">+8</span></span></div>
-                  <div class="file-row"><span class="file-icon ts">TS</span><span class="file-name">src/discount.ts</span><span class="file-stat"><span class="add">+4</span></span></div>
+                  <div id="changes-files" class="changes-files"></div>
                 </div>
                 <div class="diff-pane">
-                  <div class="diff-head"><span class="file-icon ts">TS</span><span>src/cart.ts</span><span class="rp-spacer"></span><span class="add">+7</span> <span class="del">-1</span><span class="icon-only">↗</span></div>
-                  <pre class="diff-code"><code><span class="ln">6</span><span class="ctx">  }</span>
-<span class="ln">7</span><span class="ctx">  }</span>
-<span class="ln">8</span><span class="ctx"></span>
-<span class="ln">9</span><span class="ctx">  <span class="kw">export class</span> <span class="ty">Cart</span> {</span>
-<span class="ln">10</span><span class="del-line">-   private items: Item[] = [];</span>
-<span class="ln">11</span><span class="add-line">+   private items: Item[] = [];</span>
-<span class="ln">12</span><span class="add-line">+   private discount = 0;</span>
-<span class="ln">13</span><span class="ctx"></span>
-<span class="ln">14</span><span class="add-line">+   add(item: <span class="ty">Item</span>) {</span>
-<span class="ln">15</span><span class="ctx">      this.items.push(item);</span>
-<span class="ln">16</span><span class="ctx">    }</span>
-<span class="ln">17</span><span class="ctx"></span>
-<span class="ln">18</span><span class="add-line">+   applyDiscount(percent: <span class="ty">number</span>) {</span>
-<span class="ln">19</span><span class="add-line">+     if (percent &lt; 0 || percent &gt; 100)</span>
-<span class="ln">20</span><span class="add-line">+       throw new <span class="ty">RangeError</span>("percent must be 0-100");</span>
-<span class="ln">21</span><span class="add-line">+     this.discount = percent;</span>
-<span class="ln">22</span><span class="ctx">    }</span>
-<span class="ln">23</span><span class="ctx"></span>
-<span class="ln">24</span><span class="ctx">    total(): <span class="ty">number</span> {</span>
-<span class="ln">25</span><span class="ctx">      const cents = this.items.reduce((sum, i) =&gt;</span>
-<span class="ln">26</span><span class="ctx">        sum + <span class="ty">Math</span>.round(i.price * 100) * i.qty, 0);</span>
-<span class="ln">27</span><span class="del-line">-     return cents / 100;</span>
-<span class="ln">28</span><span class="add-line">+     return <span class="ty">Math</span>.round((cents * (1 - this.discount / 100))) / 100;</span>
-<span class="ln">29</span><span class="ctx">    }</span>
-<span class="ln">30</span><span class="ctx">  }</span></code></pre>
+                  <div id="diff-head" class="diff-head"><span class="rp-hint">选择左侧文件查看 diff</span></div>
+                  <pre id="diff-code" class="diff-code"><code></code></pre>
                 </div>
               </div>
             </div>
@@ -377,101 +320,51 @@
               <div class="rp-bar">
                 <span class="rp-title">Files</span>
                 <span class="rp-spacer"></span>
-                <button type="button" class="icon-only" title="收起">✕</button>
-                <button type="button" class="icon-only" title="刷新">↻</button>
-                <button type="button" class="icon-only" title="更多">⋯</button>
+                <button id="rp-files-refresh" type="button" class="icon-only" title="刷新">↻</button>
               </div>
               <div class="files-split">
                 <div class="file-tree">
                   <div class="rp-filter">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="M16 16l4 4"></path></svg>
-                    <span>Filter files</span>
+                    <input id="files-filter" type="search" placeholder="Filter files" aria-label="过滤文件">
                   </div>
-                  <div class="tree-row dir open"><span class="tree-caret">⌄</span><span class="tree-icon dir"></span>src</div>
-                  <div class="tree-row dir open indent"><span class="tree-caret">⌄</span><span class="tree-icon dir"></span>checkout</div>
-                  <div class="tree-row file indent2 active"><span class="tree-icon ts">TS</span>cart.ts<span class="tree-status mod">M</span></div>
-                  <div class="tree-row file indent2"><span class="tree-icon ts">TS</span>cart.test.ts<span class="tree-status mod">M</span></div>
-                  <div class="tree-row file indent2"><span class="tree-icon ts">TS</span>coupons.ts<span class="tree-status new">U</span></div>
-                  <div class="tree-row file indent2"><span class="tree-icon tsx">TSX</span>ShippingForm.tsx</div>
-                  <div class="tree-row dir indent"><span class="tree-caret">›</span><span class="tree-icon dir"></span>components</div>
-                  <div class="tree-row dir indent"><span class="tree-caret">›</span><span class="tree-icon dir"></span>pages</div>
-                  <div class="tree-row file indent"><span class="tree-icon tsx">TSX</span>main.tsx</div>
-                  <div class="tree-row dir indent"><span class="tree-caret">›</span><span class="tree-icon dir"></span>public</div>
-                  <div class="tree-row file indent"><span class="tree-icon git">G</span>.gitignore</div>
-                  <div class="tree-row file indent"><span class="tree-icon pkg">P</span>package.json</div>
-                  <div class="tree-row file indent"><span class="tree-icon md">M↓</span>README.md</div>
-                  <div class="tree-row file indent"><span class="tree-icon ts">TS</span>tsconfig.json</div>
+                  <div id="file-tree" class="file-tree-body"></div>
                 </div>
                 <div class="editor-pane">
-                  <div class="editor-tabs"><span class="editor-tab active"><span class="file-icon ts">TS</span>cart.ts <span class="tab-x">×</span></span></div>
+                  <div class="editor-tabs"><span id="editor-tab" class="editor-tab active">未选择文件</span></div>
                   <div class="editor-head">
-                    <span class="crumb">src <span class="crumb-sep">›</span> checkout <span class="crumb-sep">›</span> cart.ts</span>
+                    <span id="editor-crumb" class="crumb"></span>
                     <span class="rp-spacer"></span>
-                    <button type="button" class="btn-dark small">Save</button>
-                    <button type="button" class="icon-only" title="打开">↗</button>
-                    <button type="button" class="icon-only" title="放大">⤢</button>
+                    <span class="rp-hint">只读</span>
                   </div>
-                  <pre class="editor-code"><code><span class="ln">1</span><span class="kw">export function</span> <span class="fn">cartTotal</span>(items: <span class="ty">CartItem</span>[], discount = <span class="num">0</span>) {
-<span class="ln">2</span>  <span class="kw">const</span> sum = items.<span class="fn">reduce</span>((total, i) =&gt; total + i.price * i.qty, <span class="num">0</span>);
-<span class="ln">3</span>  <span class="kw">return</span> <span class="ty">Math</span>.<span class="fn">max</span>(<span class="num">0</span>, sum - discount);
-<span class="ln">4</span>}
-<span class="ln">5</span></code></pre>
+                  <pre id="editor-code" class="editor-code"><code></code></pre>
                 </div>
               </div>
-              <div class="rp-foot">▸ Timeline</div>
             </div>
 
             <div id="rp-graph" class="rp-view hidden">
               <div class="rp-bar">
-                <span class="rp-title">graph</span>
+                <span class="rp-title">Graph</span>
+                <span id="graph-stat" class="rp-stat"></span>
                 <span class="rp-spacer"></span>
-                <button type="button" class="icon-only" title="刷新">↻</button>
-                <button type="button" class="icon-only" title="更多">⋯</button>
+                <button id="rp-graph-refresh" type="button" class="icon-only" title="刷新">↻</button>
               </div>
-              <div class="graph-wrap">
-                <svg class="graph-svg" viewBox="0 0 440 210" role="img" aria-label="提交图">
-                  <g class="lanes">
-                    <line x1="28" y1="18" x2="28" y2="200" class="lane l1"></line>
-                    <line x1="58" y1="18" x2="58" y2="200" class="lane l2"></line>
-                    <line x1="88" y1="18" x2="88" y2="200" class="lane l3"></line>
-                  </g>
-                  <g class="nodes">
-                    <circle cx="28" cy="30" r="5" class="n1"></circle>
-                    <circle cx="28" cy="62" r="5" class="n1"></circle>
-                    <circle cx="58" cy="62" r="5" class="n2"></circle>
-                    <circle cx="28" cy="94" r="5" class="n1"></circle>
-                    <circle cx="88" cy="94" r="5" class="n3"></circle>
-                    <circle cx="28" cy="126" r="5" class="n1"></circle>
-                    <circle cx="58" cy="126" r="5" class="n2"></circle>
-                    <circle cx="28" cy="158" r="5" class="n1"></circle>
-                    <circle cx="28" cy="190" r="5" class="n1"></circle>
-                  </g>
-                  <path class="edge" d="M28 30 L28 62 M28 62 L58 62 M28 62 L28 94 M58 62 L88 94 M28 94 L28 126 M88 94 L58 126 M28 126 L28 158 M28 158 L28 190"></path>
-                </svg>
-                <div class="graph-rows">
-                  <div class="graph-row"><span class="graph-ref head">HEAD</span><code>a1b2c3d</code><span>Apply the percentage discount</span><span class="graph-time">2m</span></div>
-                  <div class="graph-row"><span class="graph-ref local">main</span><code>9f8e7d6</code><span>Add a checkout summary</span><span class="graph-time">1d</span></div>
-                  <div class="graph-row"><code>5c4b3a2</code><span>Fix the cart badge count</span><span class="graph-time">3h</span></div>
-                  <div class="graph-row"><code>1a2b3c4</code><span>Upgrade the payment SDK</span><span class="graph-time">1d</span></div>
-                  <div class="graph-row"><code>d4e5f60</code><span>Initial commit</span><span class="graph-time">4d</span></div>
-                </div>
-              </div>
+              <div id="graph-body" class="graph-body"></div>
             </div>
           </aside>
         </div>
 
         <!-- Terminal dock: spans the chat and the right panel. -->
         <section id="terminal-pane" class="terminal-dock hidden" aria-label="终端">
+          <div id="dock-splitter" class="splitter dock-splitter" role="separator"
+               aria-orientation="horizontal" aria-label="调整终端高度" tabindex="0"></div>
           <header class="dock-head">
             <span class="dock-label">terminal</span>
             <span class="rp-spacer"></span>
             <button id="btn-terminal-close" type="button" class="icon-only" title="收起终端" aria-label="收起终端">✕</button>
-            <button type="button" class="icon-only" title="更多">⋯</button>
           </header>
           <div class="term-tabs">
             <button type="button" class="term-tab active">Terminal 1</button>
-            <button type="button" class="term-tab" disabled>Terminal 2</button>
-            <button type="button" class="term-tab add" disabled title="新建终端">＋</button>
             <span class="rp-spacer"></span>
             <div class="pane-search">
               <input id="term-search" type="search" placeholder="搜索终端输出" aria-label="搜索终端输出">
@@ -506,15 +399,9 @@
       </main>
     </div>
 
-    <details id="claude-panel" class="claude-panel hidden">
-      <summary><span id="claude-panel-title">claude update</span></summary>
-      <p id="claude-status" class="claude-status"></p>
-      <pre id="claude-output" class="claude-output"></pre>
-    </details>
-
     <div id="settings-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
-    <section id="settings" class="settings hidden" aria-label="外观设置">
-      <h2 class="settings-title">外观设置</h2>
+    <section id="settings" class="settings hidden" aria-label="设置">
+      <h2 class="settings-title">设置</h2>
       <div class="setting-row">
         <span class="setting-label">主题</span>
         <div class="seg">
@@ -542,7 +429,19 @@
       <div class="setting-row">
         <label class="check"><input type="checkbox" id="cursor-blink"> 光标闪烁</label>
       </div>
-      <p class="setting-hint">设置只保存在本浏览器，不改变会话的终端尺寸。</p>
+      <p class="setting-hint">外观设置只保存在本浏览器，不改变会话的终端尺寸。</p>
+
+      <div class="setting-sep" role="separator"></div>
+      <div class="setting-row">
+        <span class="setting-label">claude 版本</span>
+        <span id="settings-version" class="claude-version">claude …</span>
+      </div>
+      <div class="setting-row">
+        <button type="button" id="settings-update" class="btn-quiet">更新 claude</button>
+        <span class="rp-spacer"></span>
+      </div>
+      <p id="settings-update-status" class="setting-hint"></p>
+      <pre id="settings-update-output" class="settings-output hidden"></pre>
     </section>
   </div>
 

@@ -229,17 +229,20 @@ func TestReadToleratesTruncatedFinalLine(t *testing.T) {
 	}
 }
 
-func TestBuildMissingTranscriptIsUnavailable(t *testing.T) {
+func TestBuildMissingTranscriptIsPending(t *testing.T) {
 	tl := Build(Options{
 		ProjectsDir: t.TempDir(),
 		Cwd:         "/work/missing",
 		SessionID:   "44444444-4444-4444-8444-444444444444",
 	})
-	if !tl.Unavailable {
-		t.Fatalf("Timeline = %+v, want unavailable", tl)
+	if tl.Unavailable {
+		t.Fatalf("Timeline = %+v, want pending instead of unavailable", tl)
 	}
-	if tl.Reason == "" {
-		t.Fatal("unavailable Timeline has no reason")
+	if !tl.Pending {
+		t.Fatalf("Timeline = %+v, want pending", tl)
+	}
+	if tl.Reason == "" || strings.Contains(tl.Reason, "找不到") {
+		t.Fatalf("pending reason = %q, want a friendly empty-state text", tl.Reason)
 	}
 	if len(tl.Items) != 0 {
 		t.Fatalf("items = %+v, want none", tl.Items)
@@ -544,5 +547,35 @@ func TestMergeLiveOrdersExtraByOffset(t *testing.T) {
 	_, extra := MergeLive(nil, live)
 	if len(extra) != 2 || extra[0].Offset != 10 || extra[1].Offset != 20 {
 		t.Fatalf("extra = %+v, want ascending offsets", extra)
+	}
+}
+
+// TestReadReportsComposerMetadata checks that the newest model, permission mode
+// and prompt token count reach the Composer. ContextTokens is the last
+// assistant turn's input plus both cache counters; output tokens are not part
+// of the next prompt.
+func TestReadReportsComposerMetadata(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "meta.jsonl")
+	lines := []string{
+		`{"type":"user","sessionId":"meta-session","cwd":"/work/meta","permissionMode":"auto","message":{"role":"user","content":"hi"}}`,
+		`{"type":"assistant","message":{"role":"assistant","model":"deepseek-ai/DeepSeek-V4.1-Flash","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":254,"cache_creation_input_tokens":10,"cache_read_input_tokens":241920,"output_tokens":305}}}`,
+		`{"type":"user","permissionMode":"plan","message":{"role":"user","content":"next"}}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tl, err := Read(path, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tl.Model != "deepseek-ai/DeepSeek-V4.1-Flash" {
+		t.Errorf("model = %q", tl.Model)
+	}
+	if tl.PermissionMode != "plan" {
+		t.Errorf("permissionMode = %q, want the newest mode", tl.PermissionMode)
+	}
+	if want := 254 + 10 + 241920; tl.ContextTokens != want {
+		t.Errorf("contextTokens = %d, want %d", tl.ContextTokens, want)
 	}
 }

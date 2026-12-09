@@ -38,6 +38,9 @@ type envelope struct {
 
 	Content json.RawMessage `json:"content"`
 	Level   string          `json:"level"`
+	// PermissionMode is the TUI's permission mode when the event was written
+	// (for example "default", "auto", "acceptEdits" or "plan").
+	PermissionMode string `json:"permissionMode"`
 
 	WorktreeSession *struct {
 		OriginalCWD  string `json:"originalCwd"`
@@ -52,7 +55,19 @@ type origin struct {
 type message struct {
 	ID      string          `json:"id"`
 	Role    string          `json:"role"`
+	Model   string          `json:"model"`
 	Content json.RawMessage `json:"content"`
+	Usage   *usage          `json:"usage"`
+}
+
+// usage is the token accounting attached to an assistant message. The next
+// request's prompt size is input + cache creation + cache read; output tokens
+// are the reply this turn produced.
+type usage struct {
+	InputTokens              int `json:"input_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
 }
 
 type block struct {
@@ -96,8 +111,11 @@ type parsedEvent struct {
 	Text      string
 	HasText   bool
 
-	SystemText string
-	Level      string
+	SystemText     string
+	Level          string
+	PermissionMode string
+	Model          string
+	ContextTokens  int
 
 	ToolUseResult           json.RawMessage
 	PermissionDecision      json.RawMessage
@@ -105,8 +123,11 @@ type parsedEvent struct {
 }
 
 type fileMeta struct {
-	sessionID string
-	cwd       string
+	sessionID      string
+	cwd            string
+	model          string
+	permissionMode string
+	contextTokens  int
 }
 
 // readEvents parses every valid line, preserving byte offsets. Invalid JSON,
@@ -143,7 +164,19 @@ func readEvents(r io.Reader) ([]parsedEvent, fileMeta) {
 				meta.cwd = env.WorktreeSession.WorktreePath
 			}
 			if env.UUID != "" || env.Type == "user" || env.Type == "assistant" || env.Type == "system" {
-				events = append(events, parseEvent(offset, env))
+				ev := parseEvent(offset, env)
+				events = append(events, ev)
+				// The newest values win: the Composer shows the current model,
+				// permission mode and prompt size, not the first turn's.
+				if ev.Model != "" {
+					meta.model = ev.Model
+				}
+				if ev.PermissionMode != "" {
+					meta.permissionMode = ev.PermissionMode
+				}
+				if ev.ContextTokens > 0 {
+					meta.contextTokens = ev.ContextTokens
+				}
 			}
 		}
 		offset += int64(len(chunk))
@@ -174,6 +207,7 @@ func parseEvent(offset int64, env envelope) parsedEvent {
 		PermissionDecision:        env.PermissionDecision,
 		SourceToolAssistantUUID:   env.SourceToolAssistantUUID,
 		Level:                     env.Level,
+		PermissionMode:            env.PermissionMode,
 	}
 	if env.Origin != nil {
 		ev.OriginKind = env.Origin.Kind
@@ -183,6 +217,10 @@ func parseEvent(offset int64, env envelope) parsedEvent {
 		var msg message
 		if len(env.Message) > 0 && json.Unmarshal(env.Message, &msg) == nil {
 			ev.MessageID = msg.ID
+			ev.Model = msg.Model
+			if msg.Usage != nil {
+				ev.ContextTokens = msg.Usage.InputTokens + msg.Usage.CacheCreationInputTokens + msg.Usage.CacheReadInputTokens
+			}
 			text, blocks := parseContent(msg.Content)
 			if text != "" {
 				ev.Text = text
