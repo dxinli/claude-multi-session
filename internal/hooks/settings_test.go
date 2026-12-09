@@ -34,7 +34,7 @@ func decodeSettings(t *testing.T, data []byte) settingsDoc {
 // TestBuildSettingsWiresEveryRealtimeHook pins the hook contract: SessionStart
 // and PreToolUse must be non-blocking command hooks (HTTP hooks are unsupported
 // for SessionStart), every other event is an HTTP hook with a short timeout,
-// and PermissionRequest is not part of this ticket.
+// and PermissionRequest waits for the page with the long approval timeout.
 func TestBuildSettingsWiresEveryRealtimeHook(t *testing.T) {
 	const (
 		baseURL   = "http://127.0.0.1:4281"
@@ -91,8 +91,19 @@ func TestBuildSettingsWiresEveryRealtimeHook(t *testing.T) {
 		}
 	}
 
-	if _, ok := doc.Hooks["PermissionRequest"]; ok {
-		t.Error("PermissionRequest is #25's; #24 must not register it")
+	permission, ok := doc.Hooks["PermissionRequest"]
+	if !ok || len(permission) != 1 || len(permission[0].Hooks) != 1 {
+		t.Fatalf("PermissionRequest = %+v, want one handler", permission)
+	}
+	perm := permission[0].Hooks[0]
+	if perm.Type != "http" || perm.URL != wantURL {
+		t.Errorf("PermissionRequest handler = %+v, want an HTTP hook at %q", perm, wantURL)
+	}
+	if perm.Timeout != 600 {
+		t.Errorf("PermissionRequest timeout = %d, want 600 seconds", perm.Timeout)
+	}
+	if perm.StatusMessage != "等待网页审批…" {
+		t.Errorf("PermissionRequest statusMessage = %q, want 等待网页审批…", perm.StatusMessage)
 	}
 	for _, forbidden := range []string{"--bare", "--safe-mode"} {
 		if strings.Contains(string(data), forbidden) {

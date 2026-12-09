@@ -77,9 +77,11 @@ func TestCreateWritesPrivateHookSettings(t *testing.T) {
 	var doc struct {
 		Hooks map[string][]struct {
 			Hooks []struct {
-				Type    string `json:"type"`
-				Command string `json:"command"`
-				URL     string `json:"url"`
+				Type          string `json:"type"`
+				Command       string `json:"command"`
+				URL           string `json:"url"`
+				Timeout       int    `json:"timeout"`
+				StatusMessage string `json:"statusMessage"`
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
@@ -100,7 +102,7 @@ func TestCreateWritesPrivateHookSettings(t *testing.T) {
 	}
 	wantEvents := []string{
 		"SessionStart", "PreToolUse", "UserPromptSubmit", "PostToolUse",
-		"PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd",
+		"PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd", "PermissionRequest",
 	}
 	if len(doc.Hooks) != len(wantEvents) {
 		t.Fatalf("hook events = %v, want %v", keysOf(doc.Hooks), wantEvents)
@@ -109,6 +111,13 @@ func TestCreateWritesPrivateHookSettings(t *testing.T) {
 		if _, ok := doc.Hooks[event]; !ok {
 			t.Fatalf("settings lacks the %s hook: %v", event, keysOf(doc.Hooks))
 		}
+	}
+	// PermissionRequest is the one deliberately long HTTP hook: it blocks the
+	// TUI while the page shows a card, and fails open after the timeout.
+	perm := doc.Hooks["PermissionRequest"][0].Hooks[0]
+	if perm.Type != "http" || perm.URL != wantURL || perm.Timeout != 600 ||
+		perm.StatusMessage != "等待网页审批…" {
+		t.Fatalf("PermissionRequest hook = %+v, want http 600 with statusMessage", perm)
 	}
 }
 

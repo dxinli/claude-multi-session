@@ -30,6 +30,11 @@ type Event struct {
 	IsInterrupt  bool            `json:"is_interrupt,omitempty"`
 	DurationMS   *int            `json:"duration_ms,omitempty"`
 
+	// PermissionRequest has no tool_use_id; the approval card is built from the
+	// tool, its input and these permission fields.
+	PermissionMode        string          `json:"permission_mode,omitempty"`
+	PermissionSuggestions json.RawMessage `json:"permission_suggestions,omitempty"`
+
 	Reason         string `json:"reason,omitempty"`
 	StopHookActive bool   `json:"stop_hook_active,omitempty"`
 	AgentID        string `json:"agent_id,omitempty"`

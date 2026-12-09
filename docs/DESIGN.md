@@ -209,7 +209,9 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
 | GET | `/api/claude` | `{"version","path","error?"}`；版本不可用时仍为 200，带 `error` |
 | POST | `/api/claude/update` | 执行 `claude update`：成功 `{"output","version"}`，失败 500 带 `output` 与 `error`，并发 409 |
-| POST | `/api/hooks/{session}/{token}` | Claude hook 回调；只接受 loopback，token 常量时间比较 → 204；未知会话 404，token 错 401，坏 payload 400，超过 1 MiB 413 |
+| POST | `/api/hooks/{session}/{token}` | Claude hook 回调；只接受 loopback，token 常量时间比较。普通事件 → 204；`PermissionRequest` 阻塞到网页决定或超时，200 返回 `hookSpecificOutput.decision` 或空对象；未知会话 404，token 错 401，坏 payload 400，超过 1 MiB 413 |
+| GET | `/api/permissions?session={id}` | `{"cards":[...]}`：该 Session 尚待审批的权限卡片；`session` 可省略，未知会话 404 |
+| POST | `/api/permissions/{cardID}` | `{"decision":"allow"\|"deny"\|"terminal"}` → 204；未知或已超时 404，已处理 409，非法 decision 400 |
 | GET | `/api/events?session={id}` | hook 事件 WebSocket 升级；`session` 可省略，未知会话 404 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
@@ -218,13 +220,17 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 ### hooks 控制面与实时事件
 
 - 每个托管 **Session** 在 Create、Restart 与启动对账（仅活着的托管会话）时写 `<stateDir>/settings/<Session ID>.json`，Close 与过期清理时删除。目录 0700、文件 0600，写入是临时文件 + rename。
-- settings 只包含 hooks：`SessionStart` 与 `PreToolUse` 用 `type:"command"` + `async:true` 的 curl（SessionStart 不支持 HTTP hook，且两者都不能阻塞 TUI）；`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 用 `type:"http"`，超时 5 秒（SessionEnd 1 秒）。不注册 `PermissionRequest`（#25）。
+- settings 只包含 hooks：`SessionStart` 与 `PreToolUse` 用 `type:"command"` + `async:true` 的 curl（SessionStart 不支持 HTTP hook，且两者都不能阻塞 TUI）；`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 用 `type:"http"`，超时 5 秒（SessionEnd 1 秒）。`PermissionRequest` 也是 HTTP hook，但超时为 600 秒并带 `statusMessage:"等待网页审批…"`，因为它在网页审批期间有意阻塞 TUI。
 - pane 命令为 `--session-id/--resume <ClaudeSessionID> --settings <path>`；`--bare`、`--safe-mode` 会关闭 hooks，永不使用。hook token 在 URL 路径，不在 argv；token 持久化在 `sessions.json`，服务重启后重写同一份 settings，运行中的 pane 仍然认得。
-- hook 端点只接受 loopback `RemoteAddr`：页面监听仍是 `0.0.0.0`，但 tailnet 调用即使拿到 token 也得到 403。
-- 事件落到内存：`PreToolUse` 建/更新 running **Tool Card**（按 `tool_use_id`），`PostToolUse`/`PostToolUseFailure` 更新同一卡片；`UserPromptSubmit` 镜像 prompt；`SessionStart`/`UserPromptSubmit` 置 **Activity** 为 `running`，`Stop`/`SubagentStop`/`SessionEnd` 置 `done`。工具事件只更新卡片，不碰 **Activity**：`PreToolUse` 是异步 command hook，可能晚于结果或 Stop 到达，不能把 `ok`/`error` 或“完成”改回去。`needs_you` 由 #25 的 PermissionRequest 设置，工具事件也不会清除它。
+- hook 端点只接受 loopback `RemoteAddr`：页面服务仍是单个监听在 `0.0.0.0` 的 listener，没有第二个 listener；它实际上只对本机可用，tailnet 调用即使拿到 token 也得到 403。
+- 事件落到内存：`PreToolUse` 建/更新 running **Tool Card**（按 `tool_use_id`），`PostToolUse`/`PostToolUseFailure` 更新同一卡片；`UserPromptSubmit` 镜像 prompt；`SessionStart`/`UserPromptSubmit` 置 **Activity** 为 `running`，`Stop`/`SubagentStop`/`SessionEnd` 置 `done`。工具事件只更新卡片，不碰 **Activity**：`PreToolUse` 是异步 command hook，可能晚于结果或 Stop 到达，不能把 `ok`/`error` 或“完成”改回去。`needs_you` 由 PermissionRequest 设置，工具事件也不会清除它。
+- **权限卡片**：hook 端点收到 `PermissionRequest` 时先校验 payload 的 `session_id` 等于该托管 Session 的 **Claude Session ID**（否则 400），再把卡片放进内存 registry、置 **Activity** 为 `needs_you`、通过 `/api/events` 广播 `permission` 帧，并阻塞该 HTTP hook。`PermissionRequest` 没有 `tool_use_id`，卡片 ID 取 `session_id + tool_name + tool_input` 的短哈希；同一形状的卡片同时挂起时加 `-2`、`-3` 后缀，避免互相覆盖。卡片带 `sessionId`、`claudeSessionId`、`toolName`、`toolInput`、`permissionSuggestions`、`permissionMode`、`cwd`、`createdAt`。
+- 网页 `allow` 返回 `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`；`deny` 同形状并带 `message`。此时 TUI 不再弹原生权限窗。`terminal`（去终端处理）、超时（默认 600 秒，测试可缩短）、hook 请求被取消都返回 200 与 `{}`，即“无决定”，TUI 回落到原生弹窗（fail-open）。服务关闭时挂起卡片同样以无决定结束，避免优雅关闭等待超时。
+- 卡片解决后从 registry 移除，`needs_you` 在该 Session 没有其他挂起卡片时回到 `running`，并向 `/api/events` 广播 `permission_resolved`。已解决的卡片 ID 保留一小段时间，重复决定返回 409；超时/过期的卡片返回 404。
+- 失败策略 fail-open：settings 写入失败或 hook 服务不可达时 Session 照常运行，页面提示去终端处理；权限卡片在超时或服务不可达时回落到原生弹窗。per-session 严格模式（拒绝所有未在网页确认的调用）不在本期，留给后续 ticket。
 - 实时项（`liveItems`）按会话保留最新 200 条，避免长会话无限增长；它们会在下一次 **Transcript** 对账后并入历史或被去重。
 - `GET /api/sessions/{id}/timeline` 的最新页新增 additive 的 `liveItems`：hook 项若已有同 `tool_use_id` 的 **Transcript** 卡片，就在原卡片上更新 status/result（不重复），用户 prompt 按文本去重；其余放入 `liveItems`。更旧页保持纯 **Transcript**，分页游标语义不变。
-- workspace trust：只读 `~/.claude.json`（遵守 `CLAUDE_CONFIG_DIR`）中 `projects["<abs path>"].hasTrustDialogAccepted`，先精确匹配 cwd，再向父目录查找；解析结果按配置文件路径 + mtime + size 缓存，避免每次列表刷新重复读取大文件；绝不写全局配置。
+- workspace trust：只读 `~/.claude.json`（遵守 `CLAUDE_CONFIG_DIR`）中 `projects["<abs path>"].hasTrustDialogAccepted`，先精确匹配 cwd，再向父目录查找；解析结果按配置文件路径 + mtime + size 缓存，避免每次列表刷新重复读取大文件；绝不写全局配置。未信任时 Claude 不运行 hooks，权限卡片不可用，页面提示在终端接受信任并处理权限。
 
 ### Timeline
 
@@ -250,7 +256,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - 上限：单条结果 32 KiB、diff 2000 行、tool input 64 KiB；超限时截断并置 `truncated`。图片只显示占位文字，不内嵌 base64。
 - 分页以行首字节偏移为游标：默认 100、最大 500；不带 `before` 返回最新一页，`before` 为下一页（更旧）的游标。时间戳不参与排序或分页。
 - Transcript 缺失、不可读或 Session 没有 **Claude Session ID** 时返回 200、空 `items`、`unavailable:true` 与 `reason`，不是 500。
-- 实时：最新页合并 hooks 的 `liveItems`，与 **Transcript** 按 `tool_use_id`/prompt 文本去重；未加载更早页时，页面每 5 秒重新读最新一页并保留用户已展开的卡片。加载更早页后暂停自动刷新，重新选中会话恢复。权限卡片仍由 #25 接入，本 ticket 不返回权限决定。
+- 实时：最新页合并 hooks 的 `liveItems`，与 **Transcript** 按 `tool_use_id`/prompt 文本去重；未加载更早页时，页面每 5 秒重新读最新一页并保留用户已展开的卡片。加载更早页后暂停自动刷新，重新选中会话恢复。权限卡片走独立的 `/api/permissions` 与事件帧，不出现在 Timeline 的 `items` 里。
 
 `POST /api/sessions/{id}/input` 是 Prompt Box 的输入通道，接受 base64 字节并写入 **Attach PTY**；解码后上限 64 KiB（与 WebSocket 输入帧一致），请求体上限 128 KiB。Session 未连接时返回 409。
 
@@ -281,11 +287,12 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 一个页面，普通 JS，无构建。默认是 **总览**；选中 **Session** 后进入 **Timeline**，终端降为可收起的 **Terminal pane**。两者共用侧栏与顶栏。
 
-- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** 分组展示 **Session** 卡片。**需要你** 先看 **Activity** 的 `needs_you`（#25 的权限等待），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”。卡片显示状态点、名字、状态、**Working Directory**、最后输出时间，并提供重启/新对话/重命名/关闭。手机单列。
+- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** 分组展示 **Session** 卡片。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”。卡片显示状态点、名字、状态、**Working Directory**、最后输出时间，并提供重启/新对话/重命名/关闭。手机单列。
 - **侧栏**：**Session** 按 **Working Directory** 分组，组头显示目录名与数量，悬停看完整路径；每行只保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与顶栏会话菜单里，保持行宽。手机收进带遮罩的抽屉。
 - **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、权限结果与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
-- **实时增量**：登录后建立全局 `/api/events` 连接；`PreToolUse` 立即插入/更新 running Tool Card，`PostToolUse`/`PostToolUseFailure` 更新 status/result，`UserPromptSubmit` 镜像 prompt，`SessionEnd` 插入结束 notice。5 秒 Timeline 轮询仍是 **Transcript** 对账来源；渲染时按 `tool_use_id` 与 prompt 文本去重，避免同一项出现两次。
-- **状态提示**：**Activity** 驱动侧栏/卡片徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。Timeline 顶部在 workspace 未信任时提示“请先在终端接受信任”，在尚未收到首个 hook 事件时提示重启后生效。
+- **实时增量**：登录后建立全局 `/api/events` 连接；`PreToolUse` 立即插入/更新 running Tool Card，`PostToolUse`/`PostToolUseFailure` 更新 status/result，`UserPromptSubmit` 镜像 prompt，`SessionEnd` 插入结束 notice。`permission` 帧插入权限卡片并把 **Activity** 置为 `needs_you`，`permission_resolved` 帧移除卡片并更新 **Activity**。5 秒 Timeline 轮询仍是 **Transcript** 对账来源；渲染时按 `tool_use_id` 与 prompt 文本去重，避免同一项出现两次。
+- **权限卡片**：选中会话时 Timeline 上方出现权限货架；它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后自动打开 **Terminal pane**，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。
+- **状态提示**：**Activity** 驱动侧栏/卡片徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。权限货架在 workspace 未信任时提示“权限卡片与 hooks 实时事件暂不可用，请打开终端接受信任并处理权限弹窗”；尚未收到首个 hook 事件时 Timeline 顶部提示重启后生效。
 - **分页**：进入会话先取最新 100 条；有更早内容时顶部显示“加载更早”，用响应里的 `before` 字节偏移继续取，插入时保持滚动位置。
 - **Prompt Box**：固定在 Timeline 底部安全区之上。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
 - **Terminal pane**：默认收起；顶栏终端按钮展开（手机全屏覆盖）。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。
@@ -335,6 +342,11 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 | 浏览器较慢 | 丢弃该订阅者的输出分块；环形缓冲区仍保留数据。 |
 | 重复创建 | Session 名唯一；冲突时加后缀。 |
 | `claude` 路径错误 | 创建失败，错误中包含解析后的路径；不遗留 tmux 会话。 |
+| 权限等待超时 | 600 秒后 hook 返回 `{}`，卡片移除，TUI 显示原生权限弹窗；页面收到 `permission_resolved`（`timeout`）。 |
+| 权限请求时页面关闭/断线 | hook **不会**立即返回：它等待的是 hook HTTP 请求的上下文与 600 秒超时，不是页面事件 WS 的生命周期。关闭页面后请求继续等待，直到网页决定或超时，超时后返回 `{}` 并回落到原生弹窗。重新打开或另一个页面仍可从 `GET /api/permissions` 的挂起卡片继续作答。 |
+| 会话结束（`SessionEnd`） | 该 Session 的挂起权限卡片全部以 `cancel` 结束，阻塞中的 hook 返回 `{}`，Activity 保持 `done`。 |
+| 服务关闭（Shutdown） | 所有挂起卡片以 `cancel` 结束，hook 返回 `{}`，优雅关闭不等待 600 秒超时。 |
+| hook 服务不可达 | Claude 的连接失败或超时让它直接回落原生权限弹窗；服务恢复后下一次请求重新生成卡片。 |
 
 ## 15. 测试
 
@@ -344,7 +356,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - Timeline 的 HTTP 测试用 fixture Transcript 覆盖：正常消息/工具/权限、半截行、缺失文件、坏游标、分页与 Prompt Box 输入；真实 `claude` 不启动。
 - `internal/transcript` 的纯单元测试用 fixture 覆盖：项目目录编码（含非 BMP 字符）、正常解析、并行工具结果配对、回滚分支、`isMeta`/`isSidechain` 噪声、缺失 Transcript、超大结果/diff 截断、按字节偏移分页。
 - 其他纯单元测试：Session 命名与后缀规则、**Replay** 在转义序列边界处的裁剪、pane 命令的 shell 引号与参数形状（用 `sh -c` 实跑，假 claude 打印 argv；不启动真实 claude）。
-- hooks 测试：settings 文件模式/URL/事件列表/超时、pane 命令含 `--settings` 且不含 `--bare`/`--safe-mode`、token 不进 argv；hook 端点的 loopback 拒绝、错误 token、未知会话、非法 JSON、超大 body；事件广播与 `session` 过滤；**Activity** 迁移（含 late PreToolUse 不降级卡片/不撤销 done、未知事件不改状态）；liveItems 上限；`MergeLive` 的 tool_use_id 与 prompt 去重。fixture payload 在 `internal/hooks/testdata/`。
+- hooks 测试：settings 文件模式/URL/事件列表/超时（含 PermissionRequest 的 600 秒与 `statusMessage`）、pane 命令含 `--settings` 且不含 `--bare`/`--safe-mode`、token 不进 argv；hook 端点的 loopback 拒绝、错误 token、未知会话、非法 JSON、超大 body；事件广播与 `session` 过滤；**Activity** 迁移（含 late PreToolUse 不降级卡片/不撤销 done、未知事件不改状态）；liveItems 上限；`MergeLive` 的 tool_use_id 与 prompt 去重。fixture payload 在 `internal/hooks/testdata/`。
+- 权限测试在 HTTP 边界驱动完整生命周期：fixture 形状的 PermissionRequest 阻塞、pending 列表（含重载）、allow/deny/terminal 的精确 hook 响应、可配置超时的 `{}` 回落、`session_id` 不匹配 400、重复卡片 ID 加后缀、决定接口的 400/404/409、`needs_you` 的设置与清除、`permission`/`permission_resolved` 事件帧。测试用桩 pane，不启动真实 `claude`。
 - workspace trust 用临时 `~/.claude.json` 测试精确匹配与父目录继承、缓存随 mtime/size 失效，并断言只读不写。
 - 测试断言边界上可观察的行为，不测内部 goroutine 结构、字段名或私有辅助函数；行为坏掉时测试必须失败。
 - 任何测试都不启动真实 `claude` 或模型；真实 TUI、`/ship` 补全、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖（步骤见 `docs/OPERATIONS.md`，记录见 `docs/acceptance.md`）。
@@ -361,7 +374,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - Timeline 的显示上限（结果 32 KiB、diff 2000 行、input 64 KiB）是否合适；真实会话里再观察。
 - Timeline 未加载更早页时每 5 秒重读最新一页；hooks 实时事件已接入，轮询保留为 Transcript 对账。
 - 回滚后的分支、compact 边界与并行工具结果目前按父链 + `tool_use_id` 补全；真实数据里出现新形态时再调整。
-- “需要你”现在由 **Activity** 的 `needs_you` 驱动，#24 只定义状态与设置入口，#25 的 PermissionRequest 才会真正设置它；非零退出码保留为 fallback。
+- “需要你”由 **Activity** 的 `needs_you` 驱动，PermissionRequest 在卡片挂起时设置它；非零退出码保留为 fallback。
+- 权限等待目前总是 fail-open（超时/不可达回落原生弹窗）。per-session 严格模式（无网页确认就拒绝）尚未实现，留给后续 ticket；本期也不做“允许并记住规则”。
 - **Activity** 与 hook 实时项（`liveItems`）不持久化：服务重启后清空，由下一次 hook 事件重建，历史仍以 **Transcript** 为准。
 
 ## 18. 页面外观模型

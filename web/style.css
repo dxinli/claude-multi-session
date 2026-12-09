@@ -584,6 +584,59 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   color: var(--warn);
   font-size: 12px;
 }
+
+/* ---------- permission shelf ---------- */
+
+.permission-shelf {
+  flex: 0 0 auto;
+  max-height: 42vh;
+  overflow-y: auto;
+  margin: 8px 12px 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.permission-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 880px;
+  margin: 0 auto;
+}
+.permission-card {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel);
+  padding: 10px 12px;
+}
+.permission-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.permission-tool { font-weight: 650; color: var(--accent-strong); }
+.permission-mode {
+  color: var(--faint);
+  font-size: 10.5px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.permission-suggestions { margin: 7px 0 0; }
+.permission-suggestions summary { cursor: pointer; }
+.permission-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.permission-actions .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.permission-actions .danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.permission-note {
+  max-width: 880px;
+  margin: 7px auto 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.permission-note.error { color: var(--warn); }
+.permission-trust {
+  max-width: 880px;
+  margin: 0 auto;
+  color: var(--warn);
+  font-size: 12px;
+}
 .timeline {
   flex: 1;
   min-height: 0;
@@ -1024,6 +1077,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   .overview-head h2 { font-size: 20px; }
   .overview-cards { grid-template-columns: 1fr; gap: 9px; }
   .timeline { padding: 14px 12px 18px; }
+  .permission-shelf { margin: 6px 8px 0; max-height: 46vh; }
+  .permission-actions button { flex: 1 1 auto; }
   .timeline-items { gap: 11px; }
   .msg { padding: 10px 12px; border-radius: 13px; }
   .tool-name { max-width: 32vw; overflow: hidden; text-overflow: ellipsis; }

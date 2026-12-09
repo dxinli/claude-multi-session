@@ -49,6 +49,12 @@ type Server struct {
 	mux *http.ServeMux
 	// hub fans hook events out to the page's /api/events connections.
 	hub *eventHub
+	// permissions holds PermissionRequest cards waiting for a page decision.
+	permissions *permissionRegistry
+	// permissionTimeout bounds how long the PermissionRequest hook blocks. The
+	// production value is 600 seconds, matching the hook settings; tests shorten
+	// it.
+	permissionTimeout time.Duration
 
 	ln  net.Listener
 	srv *http.Server
@@ -60,7 +66,16 @@ type Server struct {
 
 // New wires the routes.
 func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logger) *Server {
-	s := &Server{cfg: cfg, mgr: mgr, web: web, log: logger, mux: http.NewServeMux(), hub: newEventHub()}
+	s := &Server{
+		cfg:               cfg,
+		mgr:               mgr,
+		web:               web,
+		log:               logger,
+		mux:               http.NewServeMux(),
+		hub:               newEventHub(),
+		permissions:       newPermissionRegistry(),
+		permissionTimeout: defaultPermissionTimeout,
+	}
 
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
 	// Hook callbacks authenticate with the per-session token in the path, not
@@ -73,6 +88,8 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
 	s.mux.Handle("GET /api/sessions/{id}/timeline", s.auth(http.HandlerFunc(s.handleTimeline)))
 	s.mux.Handle("POST /api/sessions/{id}/input", s.auth(http.HandlerFunc(s.handleInput)))
+	s.mux.Handle("GET /api/permissions", s.auth(http.HandlerFunc(s.handleListPermissions)))
+	s.mux.Handle("POST /api/permissions/{id}", s.auth(http.HandlerFunc(s.handlePermissionDecision)))
 	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
 	s.mux.Handle("GET /api/claude", s.auth(http.HandlerFunc(s.handleClaudeInfo)))
 	s.mux.Handle("POST /api/claude/update", s.auth(http.HandlerFunc(s.handleClaudeUpdate)))
@@ -121,6 +138,9 @@ func (s *Server) Serve() error {
 
 // Shutdown stops accepting connections and closes them.
 func (s *Server) Shutdown(ctx context.Context) error {
+	// Pending PermissionRequest hooks must not keep Shutdown waiting for their
+	// 600-second timeout: fail them open so Claude shows the native prompt.
+	s.permissions.cancelAll()
 	if s.srv == nil {
 		return nil
 	}
@@ -322,9 +342,118 @@ func (s *Server) handleHook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "hook payload 无效: "+err.Error())
 		return
 	}
+	if ev.Kind == "PermissionRequest" {
+		s.handlePermissionRequest(w, r, sess, ev)
+		return
+	}
+	if ev.Kind == "SessionEnd" {
+		// The conversation is over: pending cards must not outlive it, and
+		// their hooks fail open before ApplyHook sets 完成.
+		s.permissions.cancelSession(sess.Meta().ID)
+	}
 	activity := sess.ApplyHook(ev)
 	s.broadcastHook(r.PathValue("session"), ev, activity)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePermissionRequest blocks the PermissionRequest hook until the page
+// decides or the timeout fires. allow/deny answer the hook so the TUI does not
+// show its native prompt; terminal, timeout and cancellation answer with no
+// decision, which is the fail-open fallback (ADR-0006).
+func (s *Server) handlePermissionRequest(w http.ResponseWriter, r *http.Request, sess *session.Session, ev hooks.Event) {
+	meta := sess.Meta()
+	// PermissionRequest carries no tool_use_id, so bind it to this Session's
+	// Conversation explicitly. A hook from another Conversation must not create
+	// a card here.
+	if meta.ClaudeSessionID == "" || ev.SessionID != meta.ClaudeSessionID {
+		writeError(w, http.StatusBadRequest, "hook payload 的 session_id 与托管会话不一致")
+		return
+	}
+	// Mark hooks active without letting the event's own kind change Activity;
+	// the card is what drives 需要你.
+	sess.MarkHooksActive()
+
+	pending := s.permissions.add(cardFromEvent(meta.ID, ev), s.permissionTimeout)
+	sess.SetActivity(session.ActivityNeedsYou)
+	s.broadcastPermission(meta.ID, pending.card, session.ActivityNeedsYou)
+
+	decision := pending.await(r.Context(), s.permissionTimeout)
+	if decision == decisionTimeout || decision == decisionCancel {
+		decision = s.permissions.settle(pending, decision)
+	}
+
+	activity := s.settlePermissionActivity(sess, meta.ID)
+	s.broadcastPermissionResolved(meta.ID, pending.card.ID, decision, activity)
+
+	switch decision {
+	case decisionAllow:
+		writeJSON(w, http.StatusOK, allowHookResponse())
+	case decisionDeny:
+		writeJSON(w, http.StatusOK, denyHookResponse("已在网页拒绝该工具调用"))
+	default:
+		// terminal, timeout, cancel: no decision, so the TUI falls back to its
+		// native prompt. An empty object is the documented "no decision" body.
+		writeJSON(w, http.StatusOK, struct{}{})
+	}
+}
+
+// settlePermissionActivity restores the Session's Activity after a permission
+// hook resolves. 需要你 lasts while another card is still waiting; otherwise the
+// turn returns to running. A concurrent Stop/SessionEnd (done) or an exited
+// pane wins over that default: it must not be resurrected to running.
+func (s *Server) settlePermissionActivity(sess *session.Session, sessionID string) session.Activity {
+	if s.permissions.count(sessionID) > 0 {
+		sess.SetActivity(session.ActivityNeedsYou)
+		return session.ActivityNeedsYou
+	}
+	if current := sess.Activity(); current == session.ActivityDone || sess.Info().State == session.StateExited {
+		return current
+	}
+	sess.SetActivity(session.ActivityRunning)
+	return session.ActivityRunning
+}
+
+// handleListPermissions returns the pending approval cards, so a reloaded page
+// or a second client still sees a waiting card. ?session limits it to one
+// managed Session.
+func (s *Server) handleListPermissions(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.URL.Query().Get("session")
+	if sessionID != "" {
+		if _, ok := s.mgr.Get(sessionID); !ok {
+			writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Cards []PermissionCard `json:"cards"`
+	}{Cards: s.permissions.list(sessionID)})
+}
+
+type permissionDecisionRequest struct {
+	Decision string `json:"decision"`
+}
+
+// handlePermissionDecision records the page's answer and wakes the blocked
+// hook. The card ID is the one the permission event or list carried.
+func (s *Server) handlePermissionDecision(w http.ResponseWriter, r *http.Request) {
+	var req permissionDecisionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	_, err := s.permissions.resolve(r.PathValue("id"), req.Decision)
+	switch {
+	case errors.Is(err, errPermissionBadDecision):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errPermissionNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errPermissionAnswered):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // loopbackRemote reports whether the TCP peer is the local host. The page
