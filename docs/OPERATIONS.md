@@ -83,13 +83,15 @@ claude update
 | GET | `/api/claude` | `{"version","path"}`；版本不可用时仍为 200，带 `error` 字段 |
 | POST | `/api/claude/update` | 成功：`{"output","version"}`；失败：500，带 `output` 与 `error`；并发：409 |
 
-## Timeline 与 Prompt Box
+## Timeline、Composer 与右栏
 
-- 打开页面先看到**总览**：未选会话时按 需要你 / 运行中 / 最近结束 / 观察会话 分组。点任意条目进入 **Timeline**。
+- 打开页面先看到**总览**：未选会话时按 需要你 / 运行中 / 最近结束 / 观察会话 分组。点任意条目或顶部会话标签进入工作区。
+- 工作区：顶部会话标签，左侧项目/会话栏（Focus、搜索），中间聊天卡片，右侧 `changes` / `files` / `graph`，底部终端 dock。右栏与终端可以从标题栏图标收起/展开。
 - Timeline 从 `~/.claude/projects` 下的 **Transcript** 读取（配置项 `projectsDir`）。消息与助手答案默认展开；**Tool Card** 默认折叠成一行，点开看命令/结果/diff/待办；thinking 折叠；错误、人工权限决定与计划默认展开。
 - 顶部出现「加载更早」时，点击用字节偏移继续向前翻页，滚动位置保持不变。未加载更早页时 Timeline 每 5 秒重读最新一页，已经展开的卡片不会自动收起；加载更早页后暂停自动刷新，重新选中会话恢复。
-- **Prompt Box** 固定在底部安全区之上，只在托管会话显示：Enter 发送、Shift+Enter 换行。它把文本写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用；要看补全列表时打开终端输入。
-- 顶栏终端按钮打开 **Terminal pane**（默认收起，手机全屏）。终端内可搜索输出、使用屏幕按键栏；关闭终端不影响会话，Prompt Box 仍可用。
+- **Composer** 固定在聊天卡片底部，只在托管会话显示：Enter 发送、Shift+Enter 换行。工具栏与 Ask/模型芯片是静态展示；文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用；要看补全列表时打开终端输入。
+- 标题栏终端按钮打开底部 **Terminal dock**（默认收起，手机全屏）。dock 内可搜索输出、使用屏幕按键栏；`Terminal 2` 与 `+` 是静态占位。关闭终端不影响会话，Composer 仍可用。
+- 右侧 `changes` / `files` / `graph` 是本期的静态 UI：文件树、编辑器、diff 与提交图都是示例数据，不读取真实文件或 git。工作区布局参考 `claude-code-ui`（MIT）。
 - Transcript 暂时缺失或会话是收养会话（没有 **Claude Session ID**）时，Timeline 显示“暂无时间线”与原因，不是错误页。
 - 托管会话还会通过 hooks 推送实时事件：工具调用在 Transcript 写入前就出现在 Timeline，`Stop`/`SubagentStop` 后状态显示“完成”；侧栏/总览徽标与浏览器标题也会跟着更新。Transcript 每 5 秒的刷新仍是最终对账，重复项按 `tool_use_id` 与 prompt 文本去重。
 - 需要审批时，Timeline 上方出现**权限卡片**：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。
@@ -171,8 +173,8 @@ claude update
 
 1. 打开页面先看到总览；四个分组（含「观察会话」）单列排列，375 px 宽度下不应出现横向滚动条。
 2. 顶部 ☰ 打开侧栏抽屉（按目录分组），点遮罩或 ✕ 收起；选中会话后抽屉自动关闭。
-3. Timeline 单列显示；Tool Card 仍是一行摘要，展开后 diff 可横向滚动。Prompt Box 固定在底部并避开安全区，不会被键盘顶出屏幕。
-4. 顶栏终端按钮打开全屏终端，底部 **Key Bar** 发送 `Esc`、`Tab`、`⇧Tab`、`Enter`、方向键与 `Ctrl-C/D/L/R/U/A/E`。点一次 `Ctrl` 高亮，下一次字符输入以 Ctrl 组合发送并自动释放；锁定后按方向键只发送方向键。
+3. 会话标签横向滚动；右侧 `changes` / `files` / `graph` 隐藏；Timeline 单列显示，Tool Card 仍是一行摘要。Composer 固定在聊天卡片底部并避开安全区，不会被键盘顶出屏幕。
+4. 标题栏终端按钮打开全屏终端，底部 **Key Bar** 发送 `Esc`、`Tab`、`⇧Tab`、`Enter`、方向键与 `Ctrl-C/D/L/R/U/A/E`。点一次 `Ctrl` 高亮，下一次字符输入以 Ctrl 组合发送并自动释放；锁定后按方向键只发送方向键。
 5. 点顶栏齿轮，点「外观」打开设置：切换深/浅主题、终端字体族、字号（12–28）、光标闪烁。刷新页面后设置仍在（保存在本浏览器 `localStorage`）。
 6. 字号只改变本浏览器的终端绘制与换行，不改变会话的 **Terminal Size**；另一台设备看到的网格不变。
 
