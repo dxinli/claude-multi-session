@@ -121,25 +121,14 @@
           <input id="session-search" type="search" placeholder="搜索会话" aria-label="搜索会话">
         </div>
 
-        <button id="btn-new" class="new-btn primary" aria-expanded="false" aria-controls="new-form">
+        <button id="btn-new" class="new-btn primary" aria-expanded="false" aria-controls="new-modal">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
                stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14"></path>
           </svg>
           <span>新建会话</span>
         </button>
-
-        <form id="new-form" class="new-form hidden" aria-label="新建会话">
-          <input id="new-name" type="text" placeholder="会话名（可选）">
-          <input id="new-cwd" type="text" placeholder="工作目录（必填，绝对路径）" list="new-cwd-list" required>
-          <datalist id="new-cwd-list"></datalist>
-          <div id="cwd-hints" class="cwd-hints"></div>
-          <div class="row">
-            <button type="submit" class="primary">创建</button>
-            <button type="button" id="btn-cancel-new">取消</button>
-          </div>
-          <p id="new-error" class="error"></p>
-        </form>
+        <datalist id="new-cwd-list"></datalist>
 
         <p id="session-error" class="error list-error"></p>
         <nav id="session-groups" class="session-groups" aria-label="会话列表"></nav>
@@ -164,7 +153,16 @@
               <h2>总览</h2>
               <p id="overview-count" class="overview-count">还没有会话</p>
             </div>
-            <p class="overview-hint">选择会话查看时间线；需要输入时使用底部的输入框。</p>
+            <div class="overview-head-actions">
+              <p class="overview-hint">选择会话查看时间线；需要输入时使用底部的输入框。</p>
+              <button id="btn-overview-new" class="primary" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                     stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14"></path>
+                </svg>
+                新建会话
+              </button>
+            </div>
           </div>
 
           <div class="overview-groups">
@@ -405,6 +403,64 @@
         </section>
       </main>
     </div>
+
+    <div id="new-modal-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
+    <section id="new-modal" class="new-modal hidden" role="dialog" aria-modal="true" aria-labelledby="new-modal-title">
+      <header class="new-modal-head">
+        <h2 id="new-modal-title">新建会话</h2>
+        <button id="new-modal-close" class="icon-only" type="button" title="关闭" aria-label="关闭">✕</button>
+      </header>
+      <div class="new-modal-body">
+        <label class="field">
+          <span>会话名</span>
+          <input id="nm-name" type="text" placeholder="留空则使用目录名" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>工作目录</span>
+          <input id="nm-path" type="text" placeholder="输入绝对路径，最后一段会过滤目录" list="new-cwd-list"
+                 autocomplete="off" spellcheck="false">
+        </label>
+        <div id="nm-roots" class="cwd-hints" aria-label="常用目录"></div>
+        <div class="folder-browser">
+          <div class="folder-browser-head">
+            <button id="nm-up" class="mini" type="button" title="上级目录">↑ 上级</button>
+            <span id="nm-dir" class="folder-dir">—</span>
+            <span id="nm-truncated" class="rp-hint hidden">目录项过多，已截断</span>
+          </div>
+          <div id="nm-folders" class="folder-list" role="listbox" aria-label="子目录"></div>
+        </div>
+        <div class="new-modal-options">
+          <label class="field">
+            <span>权限模式</span>
+            <select id="nm-mode">
+              <option value="manual">Ask（每步确认）</option>
+              <option value="acceptEdits">Auto（自动接受编辑）</option>
+              <option value="plan">Plan（只规划，不改文件）</option>
+              <option value="dontAsk">Dont ask（不再询问）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>模型</span>
+            <select id="nm-model">
+              <option value="">Default（claude 默认）</option>
+              <option value="fable">Fable</option>
+              <option value="opus">Opus</option>
+              <option value="sonnet">Sonnet</option>
+              <option value="haiku">Haiku</option>
+              <option value="__custom">自定义…</option>
+            </select>
+            <input id="nm-model-custom" type="text" class="hidden" placeholder="模型别名或完整名称" autocomplete="off">
+          </label>
+        </div>
+        <p id="nm-error" class="error"></p>
+      </div>
+      <footer class="new-modal-foot">
+        <span id="nm-selected" class="folder-dir">选择一个目录</span>
+        <span class="rp-spacer"></span>
+        <button id="nm-cancel" type="button">取消</button>
+        <button id="nm-create" class="primary" type="button">创建</button>
+      </footer>
+    </section>
 
     <div id="settings-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
     <section id="settings" class="settings hidden" aria-label="设置">

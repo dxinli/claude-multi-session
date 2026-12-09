@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -595,6 +596,125 @@ func TestRecentlyClosedAPI(t *testing.T) {
 	resp, _ = env.req(t, http.MethodDelete, "/api/closed/"+reopened.ID, "")
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("delete missing closed = %d, want 404", resp.StatusCode)
+	}
+}
+
+// TestCreateSessionWithLaunchOptions checks that the modal's permission mode
+// and model reach the real pane command, and that the info reports them.
+func TestCreateSessionWithLaunchOptions(t *testing.T) {
+	stubDir := t.TempDir()
+	argvPath := filepath.Join(stubDir, "argv")
+	stubPath := filepath.Join(stubDir, "stub-claude")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shell.Quote(argvPath) + "\nsleep 30\n"
+	if err := os.WriteFile(stubPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := newTestEnvDefaultPane(t, stubPath)
+	cwd := t.TempDir()
+	resp, data := env.req(t, http.MethodPost, "/api/sessions",
+		`{"name":"with-options","cwd":`+quoteJSON(cwd)+
+			`,"permissionMode":"acceptEdits","model":"sonnet"}`)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create = %d (%s)", resp.StatusCode, data)
+	}
+	info := decodeSession(t, data)
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), info.ID) })
+	if info.PermissionMode != "acceptEdits" || info.Model != "sonnet" {
+		t.Fatalf("created info = %+v, want acceptEdits/sonnet", info)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var argv string
+	for time.Now().Before(deadline) {
+		b, err := os.ReadFile(argvPath)
+		if err == nil && len(b) > 0 {
+			argv = string(b)
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, want := range []string{"--permission-mode\nacceptEdits", "--model\nsonnet"} {
+		if !strings.Contains(argv, want) {
+			t.Fatalf("pane argv = %q, want %q", argv, want)
+		}
+	}
+
+	resp, data = env.req(t, http.MethodPost, "/api/sessions",
+		`{"cwd":`+quoteJSON(cwd)+`,"permissionMode":"yolo"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid mode = %d (%s), want 400", resp.StatusCode, data)
+	}
+}
+
+// TestFSListing covers the New Session folder browser: folders only, a parent
+// for "..", roots when no path is given, and client errors for non-folders.
+func TestFSListing(t *testing.T) {
+	env := newTestEnv(t)
+	root := t.TempDir()
+	for _, name := range []string{"alpha", "beta", ".hidden"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.cfg.Roots = []string{root}
+
+	resp, _ := http.Get(env.srvURL + "/api/fs?path=" + url.QueryEscape(root))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated fs = %d, want 401", resp.StatusCode)
+	}
+
+	resp, data := env.req(t, http.MethodGet, "/api/fs?path="+url.QueryEscape(root), "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fs = %d (%s)", resp.StatusCode, data)
+	}
+	var listing fsResponse
+	if err := json.Unmarshal(data, &listing); err != nil {
+		t.Fatalf("decode fs %q: %v", data, err)
+	}
+	if listing.Path != root || listing.Parent != filepath.Dir(root) {
+		t.Fatalf("fs path/parent = %q/%q, want %q/%q", listing.Path, listing.Parent, root, filepath.Dir(root))
+	}
+	names := map[string]bool{}
+	for _, e := range listing.Entries {
+		names[e.Name] = true
+		if !e.IsDir {
+			t.Fatalf("entry %+v is not a folder", e)
+		}
+	}
+	for _, want := range []string{"alpha", "beta", ".hidden"} {
+		if !names[want] {
+			t.Fatalf("fs entries = %+v, missing %s", listing.Entries, want)
+		}
+	}
+	if names["file.txt"] {
+		t.Fatal("fs listed a file; only folders are selectable")
+	}
+
+	// No path lists the configured roots.
+	resp, data = env.req(t, http.MethodGet, "/api/fs", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("roots fs = %d (%s)", resp.StatusCode, data)
+	}
+	if err := json.Unmarshal(data, &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Entries) != 1 || listing.Entries[0].Path != root {
+		t.Fatalf("root entries = %+v, want %q", listing.Entries, root)
+	}
+
+	for _, bad := range []string{
+		"/api/fs?path=" + url.QueryEscape(filepath.Join(root, "file.txt")),
+		"/api/fs?path=" + url.QueryEscape(filepath.Join(root, "missing")),
+		"/api/fs?path=relative",
+	} {
+		resp, data = env.req(t, http.MethodGet, bad, "")
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s = %d (%s), want 400", bad, resp.StatusCode, data)
+		}
 	}
 }
 
