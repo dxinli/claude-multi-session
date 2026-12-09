@@ -471,9 +471,11 @@ func (s *Session) Info() Info {
 		LastOutputAt: s.last,
 		Cols:         s.meta.Cols,
 		Rows:         s.meta.Rows,
-		Adopted:      s.meta.TmuxName != "",
-		Activity:     s.activity,
-		HooksActive:  s.hooksActive,
+		// An adopted Session whose conversation ID was recovered from the
+		// pane command is no longer conversation-less: it can resume.
+		Adopted:     s.meta.TmuxName != "" && s.meta.ClaudeSessionID == "",
+		Activity:    s.activity,
+		HooksActive: s.hooksActive,
 	}
 	if s.meta.ExitCode != nil {
 		code := *s.meta.ExitCode

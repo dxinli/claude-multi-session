@@ -70,6 +70,10 @@ type Options struct {
 	// TrustReader reports whether Claude Code trusts a Working Directory.
 	// It defaults to reading ~/.claude.json; tests inject a map.
 	TrustReader func(cwd string) bool
+	// SessionIDFromProcess recovers a Claude Session ID from a pane PID when
+	// adopting a tmux session whose metadata was lost. It defaults to reading
+	// /proc; tests inject a function.
+	SessionIDFromProcess func(pid int) string
 }
 
 // Manager owns all Sessions and their metadata.
@@ -240,6 +244,15 @@ func (m *Manager) create(ctx context.Context, name, cwd, claudeSessionID string,
 	m.sessions[meta.ID] = s
 	m.persistLocked()
 	return s, nil
+}
+
+// sessionIDFromProcess uses the injected recovery function in tests, and the
+// /proc reader in production.
+func (m *Manager) sessionIDFromProcess(pid int) string {
+	if m.opts.SessionIDFromProcess != nil {
+		return m.opts.SessionIDFromProcess(pid)
+	}
+	return claudeSessionIDFromProcess(pid)
 }
 
 // liveNamesLocked returns the Session Names that a new Session cannot reuse:

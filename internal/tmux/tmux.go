@@ -147,12 +147,15 @@ type SessionInfo struct {
 	// Dead reports a pane whose process exited (remain-on-exit keeps it).
 	Dead     bool
 	ExitCode int
+	// PanePID is the pane's process ID. It lets Reconcile recover a session's
+	// Claude Session ID from the command line when metadata was lost.
+	PanePID int
 }
 
 // paneInfoFormat describes one session's pane. The current directory is last,
 // and the fields before it never contain a space, so a directory with spaces
-// still parses with a 5-way split. tmux does not expand \t in -F.
-const paneInfoFormat = "#{window_width} #{window_height} #{pane_dead} #{pane_dead_status} #{pane_current_path}"
+// still parses with a 6-way split. tmux does not expand \t in -F.
+const paneInfoFormat = "#{window_width} #{window_height} #{pane_dead} #{pane_dead_status} #{pane_pid} #{pane_current_path}"
 
 // ListSessionsDetail returns every tmux session on the socket with its pane's
 // current directory, window size and exit state. No server running means no
@@ -192,19 +195,21 @@ func (r *Runner) sessionInfo(ctx context.Context, name string) (SessionInfo, err
 // spaces.
 func parsePaneInfo(out string) (SessionInfo, error) {
 	line := strings.TrimSuffix(out, "\n")
-	parts := strings.SplitN(line, " ", 5)
-	if len(parts) < 5 {
+	parts := strings.SplitN(line, " ", 6)
+	if len(parts) < 6 {
 		return SessionInfo{}, fmt.Errorf("解析 tmux 窗格信息失败: %q", line)
 	}
 	cols, _ := strconv.Atoi(parts[0])
 	rows, _ := strconv.Atoi(parts[1])
 	code, _ := strconv.Atoi(parts[3])
+	pid, _ := strconv.Atoi(parts[4])
 	return SessionInfo{
-		CurrentPath: parts[4],
+		CurrentPath: parts[5],
 		Cols:        cols,
 		Rows:        rows,
 		Dead:        parts[2] == "1",
 		ExitCode:    code,
+		PanePID:     pid,
 	}, nil
 }
 
