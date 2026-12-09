@@ -565,6 +565,7 @@ func TestReadReportsComposerMetadata(t *testing.T) {
 	lines := []string{
 		`{"type":"user","sessionId":"meta-session","cwd":"/work/meta","permissionMode":"auto","message":{"role":"user","content":"hi"}}`,
 		`{"type":"assistant","message":{"role":"assistant","model":"deepseek-ai/DeepSeek-V4.1-Flash","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":254,"cache_creation_input_tokens":10,"cache_read_input_tokens":241920,"output_tokens":305}}}`,
+		`{"type":"api-request","params":{"model":"deepseek-ai/DeepSeek-V4.1-Flash","betas":["context-1m-2025-08-07"]}}`,
 		`{"type":"user","permissionMode":"plan","message":{"role":"user","content":"next"}}`,
 	}
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
@@ -582,5 +583,39 @@ func TestReadReportsComposerMetadata(t *testing.T) {
 	}
 	if want := 254 + 10 + 241920; tl.ContextTokens != want {
 		t.Errorf("contextTokens = %d, want %d", tl.ContextTokens, want)
+	}
+	if tl.ContextWindow != 1_000_000 {
+		t.Errorf("contextWindow = %d, want 1000000 from the context-1m beta", tl.ContextWindow)
+	}
+}
+
+// TestContextWindowFallsBackToModel checks that a recognizable Claude model
+// without the beta gets 200k, while an unknown third-party model reports 0 so
+// the page does not invent a percentage.
+func TestContextWindowFallsBackToModel(t *testing.T) {
+	cases := []struct {
+		name   string
+		params string
+		want   int
+	}{
+		{"claude model", `{"model":"claude-sonnet-4-5","betas":[]}`, 200_000},
+		{"1m alias", `{"model":"claude-sonnet-4-5[1m]","betas":[]}`, 1_000_000},
+		{"unknown", `{"model":"acme-llm","betas":[]}`, 0},
+		{"beta wins", `{"model":"acme-llm","betas":["context-1m-2025-08-07"]}`, 1_000_000},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		path := filepath.Join(dir, c.name+".jsonl")
+		line := `{"type":"api-request","params":` + c.params + `}`
+		if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tl, err := Read(path, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tl.ContextWindow != c.want {
+			t.Errorf("%s: contextWindow = %d, want %d", c.name, tl.ContextWindow, c.want)
+		}
 	}
 }

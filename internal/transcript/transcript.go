@@ -63,6 +63,9 @@ type Timeline struct {
 	Model          string `json:"model,omitempty"`
 	PermissionMode string `json:"permissionMode,omitempty"`
 	ContextTokens  int    `json:"contextTokens,omitempty"`
+	// ContextWindow is the model's context limit in tokens, read from the
+	// api-request event's betas/model. 0 means unknown (no percentage).
+	ContextWindow int `json:"contextWindow,omitempty"`
 	// LiveItems are hook-derived entries that do not appear in the Transcript
 	// yet (a tool call in flight, a just-submitted prompt). Items already
 	// represented in the Transcript are folded into Items, so the page can
@@ -233,6 +236,7 @@ func Read(path string, limit int, before int64) (Timeline, error) {
 		Model:          meta.model,
 		PermissionMode: meta.permissionMode,
 		ContextTokens:  meta.contextTokens,
+		ContextWindow:  meta.contextWindow,
 	}, nil
 }
 

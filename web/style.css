@@ -1795,7 +1795,40 @@ button.cwd-head:hover { background: var(--accent-dim); }
 .chip-star { color: var(--faint); font-size: 10px; }
 .chev { color: var(--faint); font-size: 10px; }
 .composer-spacer { flex: 1; }
-.ctx-meter { color: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.ctx-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.ctx-meter:hover { color: var(--text); }
+.ctx-meter .ctx-text { white-space: nowrap; }
+.ctx-ring {
+  position: relative;
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: conic-gradient(var(--ok) var(--pct, 0%), var(--panel-3) 0);
+}
+.ctx-ring.warn { background: conic-gradient(var(--warn) var(--pct, 0%), var(--panel-3) 0); }
+.ctx-ring.danger { background: conic-gradient(var(--danger) var(--pct, 0%), var(--panel-3) 0); }
+.ctx-ring::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--panel);
+}
+.chip-menu .menu-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chip-menu .menu-item.active { background: var(--accent-dim); color: var(--text); font-weight: 560; }
+.chip-menu .menu-check { color: var(--ok); font-size: 11px; }
 .composer .send {
   width: 26px;
   height: 26px;
