@@ -39,16 +39,40 @@
   const sessionRestart = el('session-restart');
   const sessionFresh = el('session-fresh');
   const sessionClose = el('session-close');
-  const btnSettings = el('btn-settings');
-  const menuPop = el('menu-pop');
-  const menuUpdate = el('menu-update');
-  const menuAppearance = el('menu-appearance');
-  const versionEl = el('claude-version');
+  const settingsVersionEl = el('settings-version');
+  const settingsUpdateBtn = el('settings-update');
+  const settingsUpdateStatus = el('settings-update-status');
+  const settingsUpdateOutput = el('settings-update-output');
 
-  const claudePanel = el('claude-panel');
-  const claudePanelTitle = el('claude-panel-title');
-  const claudeStatus = el('claude-status');
-  const claudeOutput = el('claude-output');
+  const rpSplitter = el('rp-splitter');
+  const dockSplitter = el('dock-splitter');
+  const rpChangesCount = el('rp-changes-count');
+  const rpChangesStat = el('rp-changes-stat');
+  const rpRefresh = el('rp-refresh');
+  const changesFilter = el('changes-filter');
+  const changesFilesEl = el('changes-files');
+  const diffHeadEl = el('diff-head');
+  const diffCodeEl = el('diff-code');
+  const rpFilesRefresh = el('rp-files-refresh');
+  const filesFilter = el('files-filter');
+  const fileTreeEl = el('file-tree');
+  const editorTabEl = el('editor-tab');
+  const editorCrumbEl = el('editor-crumb');
+  const editorCodeEl = el('editor-code');
+  const rpGraphRefresh = el('rp-graph-refresh');
+  const graphStatEl = el('graph-stat');
+  const graphBodyEl = el('graph-body');
+
+  const chipMode = el('chip-mode');
+  const chipModeLabel = el('chip-mode-label');
+  const chipModel = el('chip-model');
+  const chipModelLabel = el('chip-model-label');
+  const ctxMeter = el('ctx-meter');
+  const composerBranch = el('composer-branch');
+  const composerAdd = el('composer-add');
+  const composerDel = el('composer-del');
+  const commandPop = el('command-pop');
+  const commandList = el('command-list');
 
   const settingsEl = el('settings');
   const settingsBackdrop = el('settings-backdrop');
@@ -158,6 +182,42 @@
   let timelineError = '';
   let timelineLoading = false;
   let timelineSeq = 0;
+  let timelinePending = false;
+
+  // ---------- workspace panel state ----------
+
+  // workspaceSeq invalidates in-flight panel responses when the selection
+  // changes. The Git, files and graph loads share it.
+  let workspaceSeq = 0;
+  let gitStatus = null;
+  let gitStatusSeq = 0;
+  let filesList = [];
+  let filesTruncated = false;
+  let filesAvailable = true;
+  let filesReason = '';
+  let filesLoadedFor = null;
+  let gitLog = null;
+  let gitLogLimit = 200;
+  let gitLogLoading = false;
+  let gitSelectedPath = '';
+  let gitSelectedDiff = null;
+  let diffLoading = false;
+  let changesQuery = '';
+  let filesQuery = '';
+  let openDirs = new Set();
+  let openDirsFor = null;
+  let editorPath = '';
+  let editorFile = null;
+  let editorLoading = false;
+  let commandsList = [];
+  let commandMatches = [];
+  let commandIndex = 0;
+  // composerMeta mirrors the newest values the transcript reported.
+  let composerMeta = { model: '', permissionMode: '', contextTokens: 0 };
+
+  // layout sizes are browser-local, like the appearance settings.
+  const layoutKey = 'cms.layout.v1';
+  let layout = loadLayout();
   // liveItems are hook-derived entries (a tool call in flight, a submitted
   // prompt) rendered on top of the Transcript. The API also returns its own
   // liveItems snapshot; the two are merged and deduped by tool_use_id/text.
@@ -239,7 +299,7 @@
 
   function relativeTime(iso) {
     if (!iso) return '';
-    const t = Date.parse(iso);
+    const t = typeof iso === 'number' ? iso : Date.parse(iso);
     if (!t || t < 1000) return '';
     const seconds = Math.floor((Date.now() - t) / 1000);
     if (seconds < 60) return '刚刚';
@@ -410,22 +470,22 @@
 
   function showClaudeVersion(info) {
     const label = info && info.version ? 'claude v' + info.version : 'claude 版本未知';
-    versionEl.textContent = label;
+    if (settingsVersionEl) settingsVersionEl.textContent = label;
     versionSideEl.textContent = label;
     const unknown = !(info && info.version);
-    versionEl.classList.toggle('unknown', unknown);
+    if (settingsVersionEl) settingsVersionEl.classList.toggle('unknown', unknown);
     versionSideEl.classList.toggle('unknown', unknown);
     if (info && info.path !== undefined) claudePath = info.path || '';
-    versionEl.title = claudePath;
+    if (settingsVersionEl) settingsVersionEl.title = claudePath;
     versionSideEl.title = unknown ? ((info && info.error) || '') : claudePath;
   }
 
-  function showClaudePanel(title, status, output) {
-    claudePanelTitle.textContent = title;
-    claudeStatus.textContent = status || '';
-    claudeOutput.textContent = output || '';
-    claudePanel.classList.remove('hidden');
-    claudePanel.open = true;
+  function showUpdateResult(status, output) {
+    if (settingsUpdateStatus) settingsUpdateStatus.textContent = status || '';
+    if (settingsUpdateOutput) {
+      settingsUpdateOutput.textContent = output || '';
+      settingsUpdateOutput.classList.toggle('hidden', !output);
+    }
   }
 
   async function loadClaudeInfo() {
@@ -438,8 +498,10 @@
   }
 
   async function runUpdate() {
-    menuUpdate.disabled = true;
-    menuUpdate.textContent = '更新中…';
+    if (!settingsUpdateBtn) return;
+    settingsUpdateBtn.disabled = true;
+    settingsUpdateBtn.textContent = '更新中…';
+    showUpdateResult('正在运行 claude update…', '');
     try {
       const result = await api('/api/claude/update', { method: 'POST' });
       const version = (result && result.version) || '';
@@ -448,17 +510,17 @@
       let status = version ? '现在安装的是 v' + version + '。' : '';
       if (running) status += '运行中的 ' + running + ' 个会话要重启后才使用新版本。';
       const output = (result && result.output) || '（claude update 没有输出）';
-      showClaudePanel('claude update 完成', status, output);
+      showUpdateResult('claude update 完成。' + status, output);
     } catch (err) {
       if (handleAuthError(err)) return;
       const body = err.body || {};
       let status = '更新失败：' + err.message;
       const running = sessions.filter((s) => s.state !== 'exited').length;
       if (running) status += '\n运行中的会话仍在用旧版本，未受影响。';
-      showClaudePanel('claude update 失败', status, body.output || '（没有输出）');
+      showUpdateResult(status, body.output || '（没有输出）');
     } finally {
-      menuUpdate.disabled = false;
-      menuUpdate.textContent = '更新 claude';
+      settingsUpdateBtn.disabled = false;
+      settingsUpdateBtn.textContent = '更新 claude';
     }
   }
 
@@ -870,6 +932,7 @@
       if (currentKey && !timelineOlderLoaded && !timelineLoading) {
         loadTimeline(false);
       }
+      if (currentId) loadGitStatus();
     }, 5000);
   }
 
@@ -976,6 +1039,7 @@ hooksHintEl.classList.add('hidden');
     timelineHasMore = false;
     timelineOlderLoaded = false;
     timelineUnavailable = false;
+    timelinePending = false;
     timelineReason = '';
     timelineError = '';
     timelineLoading = false;
@@ -991,6 +1055,7 @@ hooksHintEl.classList.add('hidden');
     currentKey = null;
     currentObserved = null;
     resetTimelineState();
+    resetWorkspaceState();
     closeTerminal();
     disconnect();
     closeMenus();
@@ -1023,12 +1088,16 @@ hooksHintEl.classList.add('hidden');
     currentObserved = null;
     if (changed) {
       resetTimelineState();
+      resetWorkspaceState();
       restoreDraft(s.id);
     }
     overviewEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
     stageEl.classList.remove('observed');
     applyPanelVisibility();
+    // The stage only has a width once it is visible, which the splitter limits
+    // need; restore the saved sizes now.
+    requestAnimationFrame(applyLayout);
     setChatAvatar(s.cwd);
     sessionView.classList.remove('hidden');
     updateHeader(s);
@@ -1038,6 +1107,7 @@ hooksHintEl.classList.add('hidden');
     loadTimeline(false);
     connect(s.id);
     loadPermissions(s.id);
+    loadWorkspace();
     closeDrawer();
   }
 
@@ -1053,12 +1123,16 @@ hooksHintEl.classList.add('hidden');
     currentId = null;
     currentSession = null;
     currentObserved = o;
-    if (changed) resetTimelineState();
+    if (changed) {
+      resetTimelineState();
+      resetWorkspaceState();
+    }
     disconnect();
     closeTerminal();
     overviewEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
     stageEl.classList.add('observed');
+    requestAnimationFrame(applyLayout);
     setChatAvatar(o.cwd);
     sessionView.classList.remove('hidden');
     updateObservedHeader(o);
@@ -1136,6 +1210,11 @@ hooksHintEl.classList.add('hidden');
       for (const view of document.querySelectorAll('.rp-view')) {
         view.classList.toggle('hidden', view.id !== 'rp-' + tab.dataset.rp);
       }
+      const id = currentWorkspaceId();
+      if (!id) return;
+      if (tab.dataset.rp === 'files') loadFiles(id, workspaceSeq);
+      else if (tab.dataset.rp === 'graph') loadGraph(id, workspaceSeq, false);
+      else loadGitStatus(id, workspaceSeq);
     });
   }
   applyPanelVisibility();
@@ -1166,21 +1245,10 @@ hooksHintEl.classList.add('hidden');
   scrim.addEventListener('click', closeDrawer);
 
   function closeMenus() {
-    menuPop.classList.add('hidden');
     sessionMenu.classList.add('hidden');
-    btnSettings.setAttribute('aria-expanded', 'false');
     btnSessionMenu.setAttribute('aria-expanded', 'false');
+    hideCommandPopup();
   }
-
-  btnSettings.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    const willOpen = menuPop.classList.contains('hidden');
-    closeMenus();
-    if (willOpen) {
-      menuPop.classList.remove('hidden');
-      btnSettings.setAttribute('aria-expanded', 'true');
-    }
-  });
 
   btnSessionMenu.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -1190,17 +1258,6 @@ hooksHintEl.classList.add('hidden');
       sessionMenu.classList.remove('hidden');
       btnSessionMenu.setAttribute('aria-expanded', 'true');
     }
-  });
-
-  menuAppearance.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    closeMenus();
-    openSettings();
-  });
-  menuUpdate.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    closeMenus();
-    runUpdate();
   });
 
   sessionRename.addEventListener('click', () => {
@@ -1221,18 +1278,28 @@ hooksHintEl.classList.add('hidden');
   });
 
   document.addEventListener('click', (ev) => {
-    if (!menuPop.classList.contains('hidden') || !sessionMenu.classList.contains('hidden')) {
+    if (!commandPop.classList.contains('hidden') && !ev.target.closest('#prompt-form')) {
+      hideCommandPopup();
+    }
+    if (!sessionMenu.classList.contains('hidden')) {
       if (ev.target.closest('.dropdown')) return;
       closeMenus();
     }
     if (settingsEl.classList.contains('hidden')) return;
     if (settingsEl.contains(ev.target)) return;
+    // The sidebar button opens the sheet on the same click. Without this
+    // guard the document handler would close it again immediately.
+    if (ev.target.closest('#btn-side-settings')) return;
     closeSettings();
   });
 
   document.addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
-    if (!menuPop.classList.contains('hidden') || !sessionMenu.classList.contains('hidden')) {
+    if (!commandPop.classList.contains('hidden')) {
+      hideCommandPopup();
+      return;
+    }
+    if (!sessionMenu.classList.contains('hidden')) {
       closeMenus();
       return;
     }
@@ -1479,7 +1546,9 @@ hooksHintEl.classList.add('hidden');
       const tl = await api(url);
       if (seq !== timelineSeq || currentKind !== kind || currentKey !== key) return;
       timelineUnavailable = !!tl.unavailable;
+      timelinePending = !!tl.pending;
       timelineReason = tl.reason || '';
+      if (kind === 'managed') updateComposerMeta(tl);
       const items = tl.items || [];
       if (older) {
         timelineItems = mergeItems(timelineItems, items);
@@ -1534,7 +1603,9 @@ hooksHintEl.classList.add('hidden');
     }
 
     if (!timelineItems.length && !liveItems.length) {
-      if (!timelineUnavailable) {
+      if (timelinePending && timelineReason) {
+        timelineItemsEl.appendChild(make('p', 'timeline-empty', timelineReason));
+      } else if (!timelineUnavailable) {
         const empty = currentKind === 'observed'
           ? '这个观察会话还没有可读的时间线。'
           : '暂无时间线。Prompt Box 发送的内容会出现在这里。';
@@ -1980,6 +2051,1016 @@ hooksHintEl.classList.add('hidden');
     }
   }
 
+  // ---------- workspace panels: Git, files, graph ----------
+
+  function resetWorkspaceState() {
+    workspaceSeq++;
+    gitStatus = null;
+    gitStatusSeq++;
+    filesList = [];
+    filesTruncated = false;
+    filesAvailable = true;
+    filesReason = '';
+    filesLoadedFor = null;
+    gitLog = null;
+    gitLogLimit = 200;
+    gitLogLoading = false;
+    gitSelectedPath = '';
+    gitSelectedDiff = null;
+    diffLoading = false;
+    changesQuery = '';
+    filesQuery = '';
+    if (changesFilter) changesFilter.value = '';
+    if (filesFilter) filesFilter.value = '';
+    openDirs = new Set();
+    openDirsFor = null;
+    editorPath = '';
+    editorFile = null;
+    editorLoading = false;
+    commandsList = [];
+    commandMatches = [];
+    commandIndex = 0;
+    composerMeta = { model: '', permissionMode: '', contextTokens: 0 };
+    hideCommandPopup();
+    if (changesFilesEl) renderChanges();
+    if (fileTreeEl) renderFiles();
+    if (graphBodyEl) renderGraph();
+    updateComposerMeta();
+    updateComposerFoot();
+  }
+
+  function currentWorkspaceId() {
+    return currentKind === 'managed' ? currentId : null;
+  }
+
+  function activeRightTab() {
+    const on = document.querySelector('.rp-tab.active');
+    return on ? on.dataset.rp : 'changes';
+  }
+
+  function loadWorkspace() {
+    const id = currentWorkspaceId();
+    if (!id) return;
+    const seq = workspaceSeq;
+    loadCommands(id, seq);
+    loadGitStatus(id, seq);
+    if (activeRightTab() === 'files') loadFiles(id, seq);
+    else if (activeRightTab() === 'graph') loadGraph(id, seq, false);
+  }
+
+  async function loadCommands(id, seq) {
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/commands');
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      commandsList = (res && res.commands) || [];
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() === id && workspaceSeq === seq) commandsList = [];
+    }
+  }
+
+  async function loadGitStatus(idParam, seqParam) {
+    const id = idParam || currentWorkspaceId();
+    const seq = seqParam === undefined ? workspaceSeq : seqParam;
+    if (!id) return;
+    const req = ++gitStatusSeq;
+    try {
+      const st = await api('/api/sessions/' + encodeURIComponent(id) + '/git');
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq || req !== gitStatusSeq) return;
+      gitStatus = st;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq || req !== gitStatusSeq) return;
+      gitStatus = { available: false, reason: err.message, files: [] };
+    }
+    if (currentWorkspaceId() === id && workspaceSeq === seq && req === gitStatusSeq) {
+      renderChanges();
+      if (activeRightTab() === 'files') renderFiles();
+      updateComposerFoot();
+    }
+  }
+
+  function statusByPath() {
+    const map = new Map();
+    const files = gitStatus && gitStatus.available ? gitStatus.files : [];
+    for (const f of files || []) map.set(f.path, f.status);
+    return map;
+  }
+
+  function fileIconClass(path) {
+    const ext = (path.split('.').pop() || '').toLowerCase();
+    const known = {
+      go: 'go', ts: 'ts', tsx: 'tsx', js: 'js', jsx: 'jsx', json: 'pkg',
+      md: 'md', css: 'css', html: 'html', sh: 'sh', py: 'py', yml: 'yml',
+      yaml: 'yml', toml: 'toml', mod: 'pkg', sum: 'pkg'
+    };
+    return 'file-icon ' + (known[ext] || 'txt');
+  }
+
+  function fileIconLabel(path) {
+    const ext = (path.split('.').pop() || '').toLowerCase();
+    const known = {
+      go: 'GO', ts: 'TS', tsx: 'TSX', js: 'JS', jsx: 'JSX', json: '{}',
+      md: 'MD', css: 'CSS', html: '<>', sh: 'SH', py: 'PY', yml: 'YML',
+      yaml: 'YML', toml: 'TML', mod: 'MOD', sum: 'SUM'
+    };
+    return known[ext] || '·';
+  }
+
+  // ---------- changes ----------
+
+  let diffSeq = 0;
+
+  async function loadDiff(path) {
+    const id = currentWorkspaceId();
+    if (!id) return;
+    const seq = ++diffSeq;
+    gitSelectedPath = path;
+    gitSelectedDiff = null;
+    diffLoading = true;
+    renderChanges();
+    try {
+      const d = await api('/api/sessions/' + encodeURIComponent(id) +
+        '/git/diff?path=' + encodeURIComponent(path));
+      if (seq !== diffSeq || currentWorkspaceId() !== id) return;
+      gitSelectedDiff = d;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (seq === diffSeq && currentWorkspaceId() === id) {
+        gitSelectedDiff = { available: false, reason: err.message, patch: '' };
+      }
+    } finally {
+      if (seq === diffSeq) {
+        diffLoading = false;
+        if (currentWorkspaceId() === id) renderChanges();
+      }
+    }
+  }
+
+  function renderChanges() {
+    if (!changesFilesEl) return;
+    const st = gitStatus;
+    const files = st && st.available && Array.isArray(st.files) ? st.files : [];
+    if (rpChangesCount) rpChangesCount.textContent = String(files.length);
+
+    if (rpChangesStat) {
+      if (!st) {
+        rpChangesStat.textContent = '读取中…';
+      } else if (!st.available) {
+        rpChangesStat.textContent = '';
+      } else if (!files.length) {
+        rpChangesStat.textContent = '0 files';
+      } else {
+        rpChangesStat.textContent = files.length + ' files';
+        rpChangesStat.appendChild(make('span', 'add', ' +' + (st.additions || 0)));
+        rpChangesStat.appendChild(make('span', 'del', ' -' + (st.deletions || 0)));
+      }
+    }
+
+    const q = changesQuery.trim().toLowerCase();
+    const visible = q ? files.filter((f) => f.path.toLowerCase().indexOf(q) >= 0) : files;
+    if (!visible.some((f) => f.path === gitSelectedPath)) {
+      gitSelectedPath = visible.length ? visible[0].path : '';
+      gitSelectedDiff = null;
+      if (gitSelectedPath && !diffLoading) loadDiff(gitSelectedPath);
+    }
+
+    changesFilesEl.textContent = '';
+    if (!st) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', '读取工作区变更…'));
+    } else if (!st.available) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', st.reason || '无法读取 Git 状态'));
+    } else if (!files.length) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', '工作区干净，没有未提交的变更。'));
+    } else if (!visible.length) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', '没有匹配的文件。'));
+    } else {
+      for (const f of visible) {
+        const row = make('div', 'file-row' + (f.path === gitSelectedPath ? ' selected' : ''));
+        row.appendChild(make('span', 'file-status ' + f.status, f.status));
+        row.appendChild(make('span', fileIconClass(f.path), fileIconLabel(f.path)));
+        row.appendChild(make('span', 'file-name', f.path));
+        const stat = make('span', 'file-stat');
+        if (f.additions) stat.appendChild(make('span', 'add', '+' + f.additions));
+        if (f.deletions) stat.appendChild(make('span', 'del', ' -' + f.deletions));
+        if (f.binary) stat.appendChild(make('span', 'rp-hint', ' bin'));
+        row.appendChild(stat);
+        row.title = f.path;
+        row.addEventListener('click', () => loadDiff(f.path));
+        changesFilesEl.appendChild(row);
+      }
+    }
+    renderDiff();
+  }
+
+  function renderDiff() {
+    if (!diffHeadEl || !diffCodeEl) return;
+    diffHeadEl.textContent = '';
+    const code = document.createElement('code');
+    diffCodeEl.textContent = '';
+    diffCodeEl.appendChild(code);
+
+    if (!gitSelectedPath) {
+      diffHeadEl.appendChild(make('span', 'rp-hint', '选择左侧文件查看 diff'));
+      return;
+    }
+    const info = (gitStatus && gitStatus.available ? gitStatus.files : [])
+      .find((f) => f.path === gitSelectedPath);
+    diffHeadEl.appendChild(make('span', fileIconClass(gitSelectedPath), fileIconLabel(gitSelectedPath)));
+    diffHeadEl.appendChild(make('span', 'file-name', gitSelectedPath));
+    diffHeadEl.appendChild(make('span', 'rp-spacer'));
+    if (info) {
+      if (info.additions) diffHeadEl.appendChild(make('span', 'add', '+' + info.additions));
+      if (info.deletions) diffHeadEl.appendChild(make('span', 'del', '-' + info.deletions));
+    }
+
+    if (diffLoading) {
+      code.textContent = '读取 diff…';
+      return;
+    }
+    const d = gitSelectedDiff;
+    if (!d) return;
+    if (!d.available) {
+      code.textContent = d.reason || '无法读取 diff';
+      return;
+    }
+    if (d.binary) {
+      code.textContent = '二进制文件，无法显示 diff。';
+      return;
+    }
+    const lines = (d.patch || '').split('\n');
+    if (lines.length === 1 && lines[0] === '') {
+      code.textContent = '没有可显示的 diff。';
+      return;
+    }
+    const cap = 4000;
+    lines.slice(0, cap).forEach((line) => {
+      let cls = 'diff-line';
+      if (line.indexOf('@@') === 0) cls += ' hunk';
+      else if (line.indexOf('+') === 0 && line.indexOf('+++') !== 0) cls += ' add-line';
+      else if (line.indexOf('-') === 0 && line.indexOf('---') !== 0) cls += ' del-line';
+      else if (line.indexOf('diff --git') === 0 || line.indexOf('index ') === 0 ||
+               line.indexOf('--- ') === 0 || line.indexOf('+++ ') === 0 ||
+               line.indexOf('new file') === 0 || line.indexOf('deleted file') === 0)
+        cls += ' meta';
+      code.appendChild(make('div', cls, line === '' ? ' ' : line));
+    });
+    if (lines.length > cap || d.truncated) {
+      code.appendChild(make('div', 'meta', '…（diff 内容已截断）'));
+    }
+  }
+
+  // ---------- files ----------
+
+  async function loadFiles(idParam, seqParam) {
+    const id = idParam || currentWorkspaceId();
+    const seq = seqParam === undefined ? workspaceSeq : seqParam;
+    if (!id) return;
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/files');
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      filesAvailable = !res || res.available !== false;
+      filesReason = (res && res.reason) || '';
+      filesList = (res && res.files) || [];
+      filesTruncated = !!(res && res.truncated);
+      filesLoadedFor = id;
+      if (editorPath && filesList.indexOf(editorPath) < 0) {
+        editorPath = '';
+        editorFile = null;
+      }
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      filesAvailable = false;
+      filesReason = err.message;
+      filesList = [];
+      filesLoadedFor = id;
+    }
+    renderFiles();
+  }
+
+  function buildFileRoot() {
+    const root = { dirs: new Map(), files: [] };
+    for (const path of filesList) {
+      const parts = path.split('/');
+      let node = root;
+      for (let i = 0; i < parts.length; i++) {
+        if (i === parts.length - 1) {
+          node.files.push({ name: parts[i], path });
+        } else {
+          if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [] });
+          node = node.dirs.get(parts[i]);
+        }
+      }
+    }
+    return root;
+  }
+
+  function renderFiles() {
+    if (!fileTreeEl) return;
+    const status = statusByPath();
+    fileTreeEl.textContent = '';
+    if (editorTabEl) editorTabEl.textContent = editorPath || '未选择文件';
+
+    if (filesLoadedFor !== currentId) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', '读取文件列表…'));
+      renderEditor();
+      return;
+    }
+    if (!filesAvailable) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', filesReason || '无法读取文件列表'));
+      renderEditor();
+      return;
+    }
+
+    const q = filesQuery.trim().toLowerCase();
+    if (q) {
+      const matches = filesList.filter((p) => p.toLowerCase().indexOf(q) >= 0).slice(0, 500);
+      if (!matches.length) fileTreeEl.appendChild(make('p', 'changes-empty', '没有匹配的文件。'));
+      for (const path of matches) {
+        const row = make('div', 'tree-row file' + (path === editorPath ? ' active' : ''));
+        row.appendChild(make('span', fileIconClass(path), fileIconLabel(path)));
+        row.appendChild(make('span', 'file-name', path));
+        const st = status.get(path);
+        if (st) row.appendChild(make('span', 'tree-status ' + st, st));
+        row.title = path;
+        row.addEventListener('click', () => loadEditorFile(path));
+        fileTreeEl.appendChild(row);
+      }
+      return;
+    }
+
+    const root = buildFileRoot();
+    if (openDirsFor !== currentId) {
+      openDirsFor = currentId;
+      // Open the top level so the list is useful immediately; deeper folders
+      // stay collapsed for large repositories.
+      openDirs = new Set(root.dirs.keys());
+    }
+    renderTreeChildren(root, 0, '', status);
+    if (filesTruncated) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', '文件过多，只显示前 ' + filesList.length + ' 个。'));
+    }
+    renderEditor();
+  }
+
+  function renderTreeChildren(node, depth, prefix, status) {
+    const dirs = Array.from(node.dirs.keys()).sort();
+    for (const name of dirs) {
+      const path = prefix ? prefix + '/' + name : name;
+      const open = openDirs.has(path);
+      const row = make('div', 'tree-row dir' + (open ? ' open' : ''));
+      row.style.paddingLeft = (8 + depth * 14) + 'px';
+      row.appendChild(make('span', 'tree-caret', open ? '⌄' : '›'));
+      row.appendChild(make('span', 'tree-icon dir'));
+      row.appendChild(make('span', 'tree-name', name));
+      row.addEventListener('click', () => {
+        if (open) openDirs.delete(path);
+        else openDirs.add(path);
+        renderFiles();
+      });
+      fileTreeEl.appendChild(row);
+      if (open) renderTreeChildren(node.dirs.get(name), depth + 1, path, status);
+    }
+    const files = node.files.slice().sort((a, b) => a.name.localeCompare(b.name));
+    for (const f of files) {
+      const row = make('div', 'tree-row file' + (f.path === editorPath ? ' active' : ''));
+      row.style.paddingLeft = (20 + depth * 14) + 'px';
+      row.appendChild(make('span', fileIconClass(f.path), fileIconLabel(f.path)));
+      row.appendChild(make('span', 'tree-name', f.name));
+      const st = status.get(f.path);
+      if (st) row.appendChild(make('span', 'tree-status ' + st, st));
+      row.title = f.path;
+      row.addEventListener('click', () => loadEditorFile(f.path));
+      fileTreeEl.appendChild(row);
+    }
+  }
+
+  async function loadEditorFile(path) {
+    const id = currentWorkspaceId();
+    if (!id) return;
+    editorPath = path;
+    editorFile = null;
+    editorLoading = true;
+    renderFiles();
+    try {
+      const f = await api('/api/sessions/' + encodeURIComponent(id) +
+        '/file?path=' + encodeURIComponent(path));
+      if (currentWorkspaceId() !== id || editorPath !== path) return;
+      editorFile = f;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() === id && editorPath === path) {
+        editorFile = { available: false, reason: err.message, content: '' };
+      }
+    } finally {
+      if (currentWorkspaceId() === id && editorPath === path) {
+        editorLoading = false;
+        renderEditor();
+      }
+    }
+  }
+
+  function renderEditor() {
+    if (!editorCodeEl) return;
+    if (editorTabEl) editorTabEl.textContent = editorPath || '未选择文件';
+    if (editorCrumbEl) {
+      editorCrumbEl.textContent = editorPath || '';
+      editorCrumbEl.title = editorPath || '';
+    }
+    const code = document.createElement('code');
+    editorCodeEl.textContent = '';
+    editorCodeEl.appendChild(code);
+
+    if (!editorPath) {
+      code.textContent = '从左侧选择文件查看内容（只读）。';
+      return;
+    }
+    if (editorLoading) {
+      code.textContent = '读取文件…';
+      return;
+    }
+    const f = editorFile;
+    if (!f) return;
+    if (!f.available) {
+      code.textContent = f.reason || '无法读取文件';
+      return;
+    }
+    if (f.binary) {
+      code.textContent = '二进制文件，无法显示内容。';
+      return;
+    }
+    const lines = (f.content || '').split('\n');
+    const cap = 5000;
+    lines.slice(0, cap).forEach((line, i) => {
+      const row = make('div', 'code-line');
+      row.appendChild(make('span', 'ln', String(i + 1)));
+      row.appendChild(document.createTextNode(line === '' ? ' ' : line));
+      code.appendChild(row);
+    });
+    if (lines.length > cap || f.truncated) {
+      code.appendChild(make('div', 'changes-empty', '…（文件内容已截断）'));
+    }
+  }
+
+  // ---------- graph ----------
+
+  async function loadGraph(idParam, seqParam, more) {
+    const id = idParam || currentWorkspaceId();
+    const seq = seqParam === undefined ? workspaceSeq : seqParam;
+    if (!id || gitLogLoading) return;
+    const limit = more ? Math.min(500, gitLogLimit + 200) : gitLogLimit;
+    gitLogLoading = true;
+    renderGraph();
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/git/log?limit=' + limit);
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      gitLog = res || { available: false, reason: '没有返回提交图', commits: [] };
+      if (res && res.available) gitLogLimit = limit;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() === id && workspaceSeq === seq) {
+        gitLog = { available: false, reason: err.message, commits: [] };
+      }
+    } finally {
+      gitLogLoading = false;
+      if (currentWorkspaceId() === id && workspaceSeq === seq) renderGraph();
+    }
+  }
+
+  function layoutGraph(commits) {
+    const LANE_COLORS = 8;
+    let lanes = [];
+    let next = 0;
+    const rows = [];
+    for (const c of commits) {
+      const input = lanes;
+      let col = input.findIndex((l) => l.hash === c.hash);
+      let color;
+      const tip = col < 0;
+      if (tip) {
+        col = input.length;
+        color = next++ % LANE_COLORS;
+      } else {
+        color = input[col].color;
+      }
+      const output = [];
+      const edges = [];
+      const through = [];
+      let first = -1;
+      input.forEach((l, i) => {
+        if (l.hash === c.hash) {
+          through.push(-1);
+          if (i === col && c.parents && c.parents[0]) {
+            first = output.push({ hash: c.parents[0], color }) - 1;
+          }
+        } else {
+          through.push(output.push(l) - 1);
+        }
+      });
+      if (tip && c.parents && c.parents[0]) {
+        first = output.push({ hash: c.parents[0], color }) - 1;
+      }
+      const parents = c.parents || [];
+      parents.forEach((p, k) => {
+        if (k === 0) {
+          edges.push(first);
+          return;
+        }
+        let at = output.findIndex((l) => l.hash === p);
+        if (at < 0) at = output.push({ hash: p, color: next++ % LANE_COLORS }) - 1;
+        edges.push(at);
+      });
+      rows.push({ col, color, input, output, edges, through });
+      lanes = output;
+    }
+    return rows;
+  }
+
+  function graphCell(row, head, height) {
+    const W = 14;
+    const mid = height / 2;
+    const x = (i) => W / 2 + i * W;
+    const width = Math.max(row.input.length, row.output.length, row.col + 1, 1) * W;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'graph-cell');
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    const byColor = new Map();
+    const add = (color, d) => {
+      if (!d) return;
+      byColor.set(color, (byColor.get(color) || '') + d);
+    };
+    const curve = (i, j) =>
+      'M ' + x(i) + ' 0 C ' + x(i) + ' ' + mid + ', ' + x(j) + ' ' + mid + ', ' + x(j) + ' ' + height;
+
+    row.input.forEach((lane, i) => {
+      const through = row.through[i];
+      add(lane.color, through < 0
+        ? 'M ' + x(i) + ' 0 L ' + x(row.col) + ' ' + mid
+        : curve(i, through));
+    });
+    row.edges.forEach((j) => {
+      if (j === undefined || j === null || j < 0) return;
+      const lane = row.output[j];
+      if (!lane) return;
+      add(lane.color, 'M ' + x(row.col) + ' ' + mid + ' L ' + x(j) + ' ' + height);
+    });
+    byColor.forEach((d, color) => {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', 'var(--graph-' + ((color % 8) + 1) + ')');
+      path.setAttribute('stroke-width', '1.5');
+      svg.appendChild(path);
+    });
+    const nodeColor = 'var(--graph-' + ((row.color % 8) + 1) + ')';
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', String(x(row.col)));
+    circle.setAttribute('cy', String(mid));
+    circle.setAttribute('r', head ? '4.5' : '3.5');
+    circle.setAttribute('fill', head ? 'var(--panel)' : nodeColor);
+    circle.setAttribute('stroke', nodeColor);
+    circle.setAttribute('stroke-width', '1.5');
+    svg.appendChild(circle);
+    if (head) {
+      const dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', String(x(row.col)));
+      dot.setAttribute('cy', String(mid));
+      dot.setAttribute('r', '1.8');
+      dot.setAttribute('fill', nodeColor);
+      svg.appendChild(dot);
+    }
+    return svg;
+  }
+
+  function refChips(refs) {
+    const frag = document.createDocumentFragment();
+    const list = refs || [];
+    const hasHead = list.indexOf('HEAD') >= 0;
+    const names = list.filter((r) => r !== 'HEAD');
+    const headAttached = hasHead && names.length > 0;
+    if (hasHead && !headAttached) {
+      frag.appendChild(make('span', 'graph-ref head', 'HEAD'));
+    }
+    names.forEach((ref, i) => {
+      let label = ref;
+      let cls = 'graph-ref';
+      if (ref.indexOf('refs/heads/') === 0) {
+        label = ref.slice('refs/heads/'.length);
+        cls += ' local';
+      } else if (ref.indexOf('refs/remotes/') === 0) {
+        label = ref.slice('refs/remotes/'.length);
+        cls += ' remote';
+      } else if (ref.indexOf('refs/tags/') === 0) {
+        label = ref.slice('refs/tags/'.length);
+        cls += ' tag';
+      } else if (ref.indexOf('refs/') === 0) {
+        label = ref.slice('refs/'.length);
+        cls += ' tag';
+      }
+      if (headAttached && i === 0) cls += ' head';
+      const chip = make('span', cls, label);
+      chip.title = ref;
+      frag.appendChild(chip);
+    });
+    return frag;
+  }
+
+  function renderGraph() {
+    if (!graphBodyEl) return;
+    graphBodyEl.textContent = '';
+    const log = gitLog;
+    if (graphStatEl) {
+      graphStatEl.textContent = log && log.available
+        ? log.commits.length + (log.hasMore ? '+' : '') + ' commits'
+        : '';
+    }
+    if (!log) {
+      graphBodyEl.appendChild(make('p', 'graph-empty', '读取提交图…'));
+      return;
+    }
+    if (!log.available) {
+      graphBodyEl.appendChild(make('p', 'graph-empty', log.reason || '无法读取提交图'));
+      return;
+    }
+    if (!log.commits.length) {
+      graphBodyEl.appendChild(make('p', 'graph-empty', '这个仓库还没有提交。'));
+      return;
+    }
+    const rows = layoutGraph(log.commits);
+    log.commits.forEach((c, i) => {
+      const row = make('div', 'graph-row');
+      row.appendChild(graphCell(rows[i], (c.refs || []).indexOf('HEAD') >= 0, 28));
+      row.appendChild(refChips(c.refs));
+      row.appendChild(make('code', 'graph-hash', c.short));
+      row.appendChild(make('span', 'graph-subject', c.subject));
+      row.appendChild(make('span', 'graph-author', c.author));
+      const time = make('span', 'graph-time', relativeTime(c.time * 1000));
+      time.title = new Date(c.time * 1000).toLocaleString();
+      row.appendChild(time);
+      row.title = c.hash;
+      graphBodyEl.appendChild(row);
+    });
+    if (log.hasMore) {
+      const more = make('button', 'graph-more',
+        gitLogLimit >= 500 ? '已到 500 条上限' : '加载更多');
+      more.type = 'button';
+      more.disabled = gitLogLimit >= 500;
+      if (gitLogLimit < 500) {
+        more.addEventListener('click', () => loadGraph(null, undefined, true));
+      }
+      graphBodyEl.appendChild(more);
+    }
+  }
+
+  // ---------- composer metadata and actions ----------
+
+  function modeLabel(mode) {
+    const m = String(mode || '').toLowerCase();
+    if (m === 'plan') return 'Plan';
+    if (m === 'auto' || m === 'acceptedits') return 'Auto';
+    if (m.indexOf('bypass') >= 0) return 'Bypass';
+    return 'Ask';
+  }
+
+  function modelLabel(model) {
+    if (!model) return '模型';
+    let name = String(model).replace(/^.*\//, '');
+    if (name.length > 22) name = name.slice(0, 21) + '…';
+    return name;
+  }
+
+  function formatTokens(n) {
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+    if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+    return String(n || 0);
+  }
+
+  function updateComposerMeta(tl) {
+    if (tl) {
+      composerMeta = {
+        model: tl.model || '',
+        permissionMode: tl.permissionMode || '',
+        contextTokens: tl.contextTokens || 0
+      };
+    }
+    if (chipModeLabel) {
+      chipModeLabel.textContent = modeLabel(composerMeta.permissionMode);
+      if (chipMode) {
+        chipMode.title = '当前权限模式：' + modeLabel(composerMeta.permissionMode) +
+          '。点击和终端里的 Shift+Tab 一样切换';
+      }
+    }
+    if (chipModelLabel) {
+      chipModelLabel.textContent = modelLabel(composerMeta.model);
+      if (chipModel) {
+        chipModel.title = composerMeta.model
+          ? '当前模型：' + composerMeta.model + '。点击在终端打开模型选择器'
+          : '在终端中打开模型选择器';
+      }
+    }
+    if (ctxMeter) {
+      if (composerMeta.contextTokens) {
+        ctxMeter.textContent = formatTokens(composerMeta.contextTokens);
+        ctxMeter.title = '最近一次请求的上下文 token：' +
+          composerMeta.contextTokens.toLocaleString() + '。点击在终端打开 /context';
+      } else {
+        ctxMeter.textContent = '—';
+        ctxMeter.title = '还没有上下文用量。点击在终端打开 /context';
+      }
+    }
+  }
+
+  function updateComposerFoot() {
+    if (!composerBranch) return;
+    const st = gitStatus;
+    if (st && st.available) {
+      composerBranch.textContent = st.branch || 'detached';
+      composerBranch.title = st.branch
+        ? '当前分支：' + st.branch + (st.ahead || st.behind
+          ? '（ahead ' + (st.ahead || 0) + ', behind ' + (st.behind || 0) + '）' : '')
+        : 'detached HEAD';
+      composerAdd.textContent = '+' + (st.additions || 0);
+      composerDel.textContent = '-' + (st.deletions || 0);
+    } else {
+      composerBranch.textContent = '—';
+      composerBranch.title = st && st.reason ? st.reason : '';
+      composerAdd.textContent = '+0';
+      composerDel.textContent = '-0';
+    }
+  }
+
+  async function sendRaw(text) {
+    const id = currentId;
+    if (!id) return;
+    try {
+      await api('/api/sessions/' + encodeURIComponent(id) + '/input', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: encodeText(text) })
+      });
+      return true;
+    } catch (err) {
+      if (!handleAuthError(err)) promptError.textContent = err.message;
+      return false;
+    }
+  }
+
+  // ---------- slash command completion ----------
+
+  function updateCommandPopup() {
+    if (!commandPop) return;
+    const match = /^\/([^\s]*)$/.exec(promptInput.value);
+    if (!match) {
+      hideCommandPopup();
+      return;
+    }
+    const q = match[1].toLowerCase();
+    commandMatches = commandsList
+      .filter((c) => c.name.toLowerCase().indexOf(q) === 0)
+      .slice(0, 50);
+    if (commandIndex >= commandMatches.length) commandIndex = 0;
+    renderCommandList();
+    commandPop.classList.remove('hidden');
+  }
+
+  function renderCommandList() {
+    commandList.textContent = '';
+    if (!commandMatches.length) {
+      commandList.appendChild(make('div', 'command-empty', '没有匹配的命令'));
+      return;
+    }
+    commandMatches.forEach((c, i) => {
+      const row = make('div', 'command-row' + (i === commandIndex ? ' active' : ''));
+      row.appendChild(make('span', 'command-name', '/' + c.name));
+      if (c.description) row.appendChild(make('span', 'command-desc', c.description));
+      row.appendChild(make('span', 'command-source', c.source || ''));
+      row.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        acceptCommand(i);
+      });
+      row.addEventListener('mouseenter', () => {
+        if (commandIndex === i) return;
+        commandIndex = i;
+        renderCommandList();
+      });
+      commandList.appendChild(row);
+    });
+  }
+
+  function acceptCommand(index) {
+    const c = commandMatches[index === undefined ? commandIndex : index];
+    if (!c) return;
+    promptInput.value = '/' + c.name + ' ';
+    const pos = promptInput.value.length;
+    promptInput.setSelectionRange(pos, pos);
+    hideCommandPopup();
+    promptInput.focus();
+    autoGrowPrompt();
+    saveDraft();
+  }
+
+  function hideCommandPopup() {
+    if (commandPop) commandPop.classList.add('hidden');
+    commandMatches = [];
+    commandIndex = 0;
+  }
+
+  function applyMarkdown(kind) {
+    const start = promptInput.selectionStart;
+    const end = promptInput.selectionEnd;
+    const sel = promptInput.value.slice(start, end);
+    let insert = '';
+    switch (kind) {
+      case 'bold': insert = '**' + (sel || '粗体') + '**'; break;
+      case 'italic': insert = '_' + (sel || '斜体') + '_'; break;
+      case 'code': insert = '`' + (sel || '代码') + '`'; break;
+      case 'link': insert = '[' + (sel || '链接文字') + '](url)'; break;
+      case 'list':
+        insert = sel
+          ? sel.split('\n').map((l) => '- ' + l).join('\n')
+          : '- 列表项';
+        break;
+      default: return;
+    }
+    promptInput.setRangeText(insert, start, end, 'end');
+    autoGrowPrompt();
+    promptInput.focus();
+    saveDraft();
+    updateCommandPopup();
+  }
+
+  // ---------- workspace layout sizes ----------
+
+  function loadLayout() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(layoutKey));
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveLayout() {
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(layout));
+    } catch (e) { /* storage unavailable: sizes last for this page only */ }
+  }
+
+  function clampRPSize(width) {
+    const stageW = stageEl ? stageEl.clientWidth : window.innerWidth;
+    const max = Math.max(320, stageW - 360);
+    return Math.max(320, Math.min(width, max));
+  }
+
+  function clampDockSize(height) {
+    return Math.max(140, Math.min(height, Math.floor(window.innerHeight * 0.72)));
+  }
+
+  function applyLayoutSizes() {
+    if (window.innerWidth > 1023 && layout.rpWidth) {
+      const w = clampRPSize(layout.rpWidth);
+      rightPanel.style.flexBasis = w + 'px';
+      rightPanel.style.width = w + 'px';
+    } else if (window.innerWidth > 1023) {
+      rightPanel.style.flexBasis = '';
+      rightPanel.style.width = '';
+    }
+    if (window.innerWidth > 719 && layout.dockHeight) {
+      const h = clampDockSize(layout.dockHeight);
+      terminalPane.style.flexBasis = h + 'px';
+      terminalPane.style.height = h + 'px';
+    } else if (window.innerWidth > 719) {
+      terminalPane.style.flexBasis = '';
+      terminalPane.style.height = '';
+    } else {
+      // The phone layout makes the terminal full-screen; inline sizes would
+      // override that media rule.
+      terminalPane.style.flexBasis = '';
+      terminalPane.style.height = '';
+    }
+  }
+
+  function applyLayout() {
+    if (!rightPanel || !terminalPane) return;
+    applyLayoutSizes();
+    if (window.innerWidth <= 1023) {
+      rightPanel.style.flexBasis = '';
+      rightPanel.style.width = '';
+    }
+    scheduleFit(0);
+  }
+
+  function startSplitterDrag(kind, ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    ev.preventDefault();
+    const isRP = kind === 'rp';
+    const stageRight = stageEl ? stageEl.getBoundingClientRect().right : window.innerWidth;
+    const dockBottom = terminalPane.getBoundingClientRect().bottom;
+    document.body.classList.add('resizing', isRP ? 'resizing-rp' : 'resizing-dock');
+    const move = (e) => {
+      if (isRP) {
+        layout.rpWidth = clampRPSize(stageRight - e.clientX - 5);
+      } else {
+        layout.dockHeight = clampDockSize(dockBottom - e.clientY - 4);
+      }
+      applyLayoutSizes();
+      scheduleFit(120);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing', 'resizing-rp', 'resizing-dock');
+      saveLayout();
+      scheduleFit(0);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+  }
+
+  if (rpSplitter) {
+    rpSplitter.addEventListener('pointerdown', (ev) => startSplitterDrag('rp', ev));
+    rpSplitter.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      const current = rightPanel.getBoundingClientRect().width;
+      layout.rpWidth = clampRPSize(current + (ev.key === 'ArrowLeft' ? 24 : -24));
+      applyLayoutSizes();
+      saveLayout();
+      scheduleFit(0);
+    });
+    rpSplitter.addEventListener('dblclick', () => {
+      delete layout.rpWidth;
+      saveLayout();
+      applyLayout();
+    });
+  }
+  if (dockSplitter) {
+    dockSplitter.addEventListener('pointerdown', (ev) => startSplitterDrag('dock', ev));
+    dockSplitter.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+      ev.preventDefault();
+      const current = terminalPane.getBoundingClientRect().height;
+      layout.dockHeight = clampDockSize(current + (ev.key === 'ArrowUp' ? 24 : -24));
+      applyLayoutSizes();
+      saveLayout();
+      scheduleFit(0);
+    });
+    dockSplitter.addEventListener('dblclick', () => {
+      delete layout.dockHeight;
+      saveLayout();
+      applyLayout();
+    });
+  }
+
+  // ---------- right panel controls ----------
+
+  if (rpRefresh) rpRefresh.addEventListener('click', () => loadGitStatus());
+  if (rpFilesRefresh) rpFilesRefresh.addEventListener('click', () => loadFiles());
+  if (rpGraphRefresh) rpGraphRefresh.addEventListener('click', () => loadGraph(null, undefined, false));
+  if (changesFilter) {
+    changesFilter.addEventListener('input', () => {
+      changesQuery = changesFilter.value;
+      renderChanges();
+    });
+  }
+  if (filesFilter) {
+    filesFilter.addEventListener('input', () => {
+      filesQuery = filesFilter.value;
+      renderFiles();
+    });
+  }
+
+  if (chipMode) {
+    chipMode.addEventListener('click', async () => {
+      if (!currentId) return;
+      const ok = await sendRaw('\x1b[Z');
+      if (ok) setTimeout(() => { if (currentId && !timelineOlderLoaded) loadTimeline(false); }, 900);
+    });
+  }
+  if (chipModel) {
+    chipModel.addEventListener('click', () => {
+      if (currentId) sendRaw('/model\r');
+    });
+  }
+  if (ctxMeter) {
+    ctxMeter.addEventListener('click', () => {
+      if (currentId) sendRaw('/context\r');
+    });
+  }
+
+  for (const b of document.querySelectorAll('.tool-btn[data-md]')) {
+    b.addEventListener('click', () => applyMarkdown(b.dataset.md));
+  }
+
+  if (settingsUpdateBtn) {
+    settingsUpdateBtn.addEventListener('click', runUpdate);
+  }
+
+
   // ---------- prompt box ----------
 
   function autoGrowPrompt() {
@@ -1987,8 +3068,37 @@ hooksHintEl.classList.add('hidden');
     promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
   }
 
-  promptInput.addEventListener('input', autoGrowPrompt);
+  promptInput.addEventListener('input', () => {
+    autoGrowPrompt();
+    updateCommandPopup();
+  });
   promptInput.addEventListener('keydown', (ev) => {
+    if (!commandPop.classList.contains('hidden')) {
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        commandIndex = commandMatches.length ? (commandIndex + 1) % commandMatches.length : 0;
+        renderCommandList();
+        return;
+      }
+      if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        commandIndex = commandMatches.length
+          ? (commandIndex - 1 + commandMatches.length) % commandMatches.length
+          : 0;
+        renderCommandList();
+        return;
+      }
+      if (ev.key === 'Enter' || ev.key === 'Tab') {
+        ev.preventDefault();
+        acceptCommand();
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        hideCommandPopup();
+        return;
+      }
+    }
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       sendPrompt();
@@ -2009,6 +3119,7 @@ hooksHintEl.classList.add('hidden');
     sendingPrompt = true;
     promptSend.disabled = true;
     promptError.textContent = '';
+    hideCommandPopup();
     try {
       await api('/api/sessions/' + encodeURIComponent(id) + '/input', {
         method: 'POST',
@@ -2028,6 +3139,11 @@ hooksHintEl.classList.add('hidden');
       setTimeout(() => {
         if (currentId === id && !timelineOlderLoaded) loadTimeline(false);
       }, 2400);
+      // Claude usually starts editing files after the first tool call; this
+      // makes the changes panel catch up without waiting for the poll tick.
+      setTimeout(() => {
+        if (currentId === id) loadGitStatus(id);
+      }, 3500);
     } catch (err) {
       if (!handleAuthError(err)) promptError.textContent = err.message;
     } finally {
@@ -2366,6 +3482,10 @@ hooksHintEl.classList.add('hidden');
 
     if (sid === currentId) {
       applyTimelineEvent(msg.event);
+      if (msg.event && msg.event.permission_mode) {
+        composerMeta.permissionMode = msg.event.permission_mode;
+        updateComposerMeta();
+      }
       if (currentSession && currentSession.id === sid) {
         currentSession.activity = s ? s.activity : currentSession.activity;
         currentSession.hooksActive = true;
@@ -2394,6 +3514,10 @@ hooksHintEl.classList.add('hidden');
       refreshSessions();
     }
     if (sid === currentId) {
+      if (msg.card.permissionMode) {
+        composerMeta.permissionMode = msg.card.permissionMode;
+        updateComposerMeta();
+      }
       if (currentSession && currentSession.id === sid) {
         if (msg.activity) currentSession.activity = msg.activity;
         currentSession.hooksActive = true;
@@ -2605,6 +3729,7 @@ hooksHintEl.classList.add('hidden');
   }
 
   window.addEventListener('resize', () => {
+    applyLayout();
     scheduleFit(150);
     if (window.innerWidth > 720) closeDrawer();
   });
