@@ -20,6 +20,7 @@ import (
 
 	"github.com/dxinli/claude-multi-session/internal/claude"
 	"github.com/dxinli/claude-multi-session/internal/config"
+	cmsgit "github.com/dxinli/claude-multi-session/internal/git"
 	"github.com/dxinli/claude-multi-session/internal/hooks"
 	"github.com/dxinli/claude-multi-session/internal/session"
 	"github.com/dxinli/claude-multi-session/internal/transcript"
@@ -51,6 +52,8 @@ type Server struct {
 	hub *eventHub
 	// permissions holds PermissionRequest cards waiting for a page decision.
 	permissions *permissionRegistry
+	// git answers the read-only workspace Git panels.
+	git *cmsgit.Runner
 	// permissionTimeout bounds how long the PermissionRequest hook blocks. The
 	// production value is 600 seconds, matching the hook settings; tests shorten
 	// it.
@@ -74,6 +77,7 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 		mux:               http.NewServeMux(),
 		hub:               newEventHub(),
 		permissions:       newPermissionRegistry(),
+		git:               &cmsgit.Runner{},
 		permissionTimeout: defaultPermissionTimeout,
 	}
 
@@ -87,6 +91,12 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("POST /api/sessions/{id}/restart", s.auth(http.HandlerFunc(s.handleRestartSession)))
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
 	s.mux.Handle("GET /api/sessions/{id}/timeline", s.auth(http.HandlerFunc(s.handleTimeline)))
+	s.mux.Handle("GET /api/sessions/{id}/git", s.auth(http.HandlerFunc(s.handleGitStatus)))
+	s.mux.Handle("GET /api/sessions/{id}/git/diff", s.auth(http.HandlerFunc(s.handleGitDiff)))
+	s.mux.Handle("GET /api/sessions/{id}/git/log", s.auth(http.HandlerFunc(s.handleGitLog)))
+	s.mux.Handle("GET /api/sessions/{id}/files", s.auth(http.HandlerFunc(s.handleFiles)))
+	s.mux.Handle("GET /api/sessions/{id}/file", s.auth(http.HandlerFunc(s.handleFile)))
+	s.mux.Handle("GET /api/sessions/{id}/commands", s.auth(http.HandlerFunc(s.handleCommands)))
 	s.mux.Handle("GET /api/observed", s.auth(http.HandlerFunc(s.handleListObserved)))
 	s.mux.Handle("GET /api/observed/{claudeSessionId}/timeline", s.auth(http.HandlerFunc(s.handleObservedTimeline)))
 	s.mux.Handle("POST /api/observed/{claudeSessionId}/resume", s.auth(http.HandlerFunc(s.handleResumeObserved)))

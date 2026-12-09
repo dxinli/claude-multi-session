@@ -1154,8 +1154,8 @@ func TestTimelineMissingTranscriptIs200(t *testing.T) {
 	if err := json.Unmarshal(data, &tl); err != nil {
 		t.Fatal(err)
 	}
-	if !tl.Unavailable || tl.Reason == "" {
-		t.Fatalf("timeline = %+v, want unavailable with a reason", tl)
+	if tl.Unavailable || !tl.Pending || tl.Reason == "" {
+		t.Fatalf("timeline = %+v, want pending with a friendly reason", tl)
 	}
 	if len(tl.Items) != 0 {
 		t.Fatalf("items = %+v, want none", tl.Items)

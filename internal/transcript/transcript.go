@@ -51,8 +51,18 @@ type Timeline struct {
 	HasMore     bool      `json:"hasMore"`
 	Before      int64     `json:"before"`
 	UpdatedAt   time.Time `json:"updatedAt"`
-	Unavailable bool      `json:"unavailable,omitempty"`
-	Reason      string    `json:"reason,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	// Pending means the Session has not written its transcript yet: a managed
+	// Session whose claude process is running but has received no message. It
+	// is a normal empty state, not an error, and the page keeps polling.
+	Pending bool `json:"pending,omitempty"`
+	// Model, PermissionMode and ContextTokens are the newest values found in
+	// the transcript. ContextTokens is the prompt size of the last assistant
+	// turn (input + cache creation + cache read).
+	Model          string `json:"model,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+	ContextTokens  int    `json:"contextTokens,omitempty"`
 	// LiveItems are hook-derived entries that do not appear in the Transcript
 	// yet (a tool call in flight, a just-submitted prompt). Items already
 	// represented in the Transcript are folded into Items, so the page can
@@ -165,6 +175,15 @@ func Build(opts Options) Timeline {
 	}
 	path, err := Locate(opts.ProjectsDir, opts.Cwd, opts.SessionID)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			// The claude process writes its .jsonl with the first message. A
+			// running Session therefore has no transcript for a short while;
+			// the page shows a friendly empty state instead of the internal
+			// "找不到 Transcript" text and keeps polling.
+			tl.Pending = true
+			tl.Reason = "这个会话还没有消息。发送第一条提示后，时间线会出现在这里。"
+			return tl
+		}
 		tl.Unavailable = true
 		tl.Reason = err.Error()
 		return tl
@@ -205,12 +224,15 @@ func Read(path string, limit int, before int64) (Timeline, error) {
 	}
 
 	return Timeline{
-		SessionID: meta.sessionID,
-		Cwd:       meta.cwd,
-		Items:     page,
-		HasMore:   hasMore,
-		Before:    next,
-		UpdatedAt: st.ModTime().UTC(),
+		SessionID:      meta.sessionID,
+		Cwd:            meta.cwd,
+		Items:          page,
+		HasMore:        hasMore,
+		Before:         next,
+		UpdatedAt:      st.ModTime().UTC(),
+		Model:          meta.model,
+		PermissionMode: meta.permissionMode,
+		ContextTokens:  meta.contextTokens,
 	}, nil
 }
 
