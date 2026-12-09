@@ -19,7 +19,7 @@ func TestPaneCommandShape(t *testing.T) {
 		{"resume", true, `--resume '3f2b8c1e-0000-4000-8000-000000000000'`},
 	}
 	for _, c := range cases {
-		got := PaneCommand("/home/sakura/.local/bin/claude", "3f2b8c1e-0000-4000-8000-000000000000", "/home/sakura/code/app", c.resume)
+		got := PaneCommand("/home/sakura/.local/bin/claude", "3f2b8c1e-0000-4000-8000-000000000000", "/home/sakura/code/app", c.resume, "")
 		wantInner := `cd '/home/sakura/code/app' && exec '/home/sakura/.local/bin/claude' ` + c.wantArg
 		want := "unset PATH; exec \"$SHELL\" -lic " + shell.Quote(wantInner)
 		if got != want {
@@ -32,12 +32,33 @@ func TestPaneCommandShape(t *testing.T) {
 }
 
 func TestPaneCommandEscapesClaudeInQuotes(t *testing.T) {
-	got := PaneCommand("/home/sakura/bin/claude'beta", "id", "/home/sakura/it's a dir", false)
+	got := PaneCommand("/home/sakura/bin/claude'beta", "id", "/home/sakura/it's a dir", false, "")
 	if strings.Contains(got, `'\''`) {
 		t.Fatalf("pane command uses '\\'' inside a single-quoted string; sh would keep it literal: %q", got)
 	}
 	if !strings.Contains(got, `'"'"'`) {
 		t.Fatalf("pane command = %q, want single quotes escaped as %q", got, `'"'"'`)
+	}
+}
+
+// TestPaneCommandInjectsSettings checks the hooks wiring: --settings carries
+// the per-session file in the argv (the token is in the file, not the argv),
+// and the two flags that would disable hooks never appear.
+func TestPaneCommandInjectsSettings(t *testing.T) {
+	got := PaneCommand("/opt/claude", "id", "/work", false, "/state/settings/s1.json")
+	if !strings.Contains(got, "--settings") || !strings.Contains(got, "/state/settings/s1.json") {
+		t.Fatalf("pane command = %q, want --settings with the settings path", got)
+	}
+	for _, forbidden := range []string{"--bare", "--safe-mode"} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("pane command = %q, must not use %s", got, forbidden)
+		}
+	}
+
+	// No settings file (hooks not configured) leaves the old shape intact.
+	without := PaneCommand("/opt/claude", "id", "/work", false, "")
+	if strings.Contains(without, "--settings") {
+		t.Fatalf("pane command = %q, want no --settings when there is no file", without)
 	}
 }
 
@@ -61,16 +82,19 @@ func TestPaneCommandParsesUnderSh(t *testing.T) {
 		t.Fatal(err)
 	}
 	sessionID := "3f2b8c1e-0000-4000-8000-000000000000"
+	settings := filepath.Join(dir, "state dir's", "s1.json")
 
 	for _, tc := range []struct {
-		name   string
-		resume bool
-		flag   string
+		name     string
+		resume   bool
+		flag     string
+		settings string
 	}{
-		{"new conversation", false, "--session-id"},
-		{"resume", true, "--resume"},
+		{"new conversation", false, "--session-id", ""},
+		{"resume", true, "--resume", ""},
+		{"with hook settings", false, "--session-id", settings},
 	} {
-		pane := PaneCommand(fakeClaude, sessionID, cwd, tc.resume)
+		pane := PaneCommand(fakeClaude, sessionID, cwd, tc.resume, tc.settings)
 		// The login shell runs PaneCommand's argument; /bin/sh stands in for it so
 		// the test does not depend on the user's shell startup files.
 		cmd := exec.Command("/bin/sh", "-c", pane)
@@ -81,6 +105,9 @@ func TestPaneCommandParsesUnderSh(t *testing.T) {
 		}
 		got := strings.TrimSpace(string(out))
 		want := cwd + "|" + tc.flag + "|" + sessionID + "|"
+		if tc.settings != "" {
+			want += "--settings|" + tc.settings + "|"
+		}
 		if !strings.HasSuffix(got, want) {
 			t.Fatalf("%s: fake claude saw %q, want it to end with %q; pane command was %q", tc.name, got, want, pane)
 		}

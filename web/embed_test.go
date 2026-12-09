@@ -48,6 +48,7 @@ func TestPageWiresTimelineRegions(t *testing.T) {
 		`id="timeline-items"`,
 		`id="prompt-input"`,
 		`id="terminal-pane"`,
+		`id="hooks-hint"`,
 		`vendor/marked/marked.min.js`,
 		`vendor/purify/purify.min.js`,
 		`vendor/addon-search/addon-search.js`,

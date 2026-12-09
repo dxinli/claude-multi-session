@@ -64,6 +64,7 @@
   const overviewRecentCount = el('overview-recent-count');
 
   const sessionView = el('session-view');
+  const hooksHintEl = el('hooks-hint');
   const timelineEl = el('timeline');
   const timelineItemsEl = el('timeline-items');
   const timelineMoreEl = el('timeline-more');
@@ -105,6 +106,12 @@
   let pendingBytes = [];
   let pendingBytesSize = 0;
 
+  // The events stream is global: it also updates status badges for Sessions
+  // that are not currently open.
+  let eventsSocket = null;
+  let eventsReconnectTimer = null;
+  let eventsReconnectAttempt = 0;
+
   let timelineItems = [];
   let timelineBefore = 0;
   let timelineHasMore = false;
@@ -114,6 +121,11 @@
   let timelineError = '';
   let timelineLoading = false;
   let timelineSeq = 0;
+  // liveItems are hook-derived entries (a tool call in flight, a submitted
+  // prompt) rendered on top of the Transcript. The API also returns its own
+  // liveItems snapshot; the two are merged and deduped by tool_use_id/text.
+  let liveItems = [];
+  let liveSeq = 0;
   // Details state survives the 5-second Timeline refresh. Without it, an
   // expanded Tool Card would snap shut while the user is reading it.
   let toolOpenState = new Map();
@@ -164,6 +176,17 @@
     return { running: '运行中', attached: '运行中', exited: '已退出' }[state] || state;
   }
 
+  // activityLabel only names the states worth surfacing next to the lifecycle
+  // state; plain "running" is the default and adds no information.
+  function activityLabel(activity) {
+    return { running: '运行中', needs_you: '需要你', done: '完成' }[activity] || '';
+  }
+
+  function activityBadge(s) {
+    if (!s || (s.activity !== 'needs_you' && s.activity !== 'done')) return null;
+    return make('span', 'row-activity ' + s.activity, activityLabel(s.activity));
+  }
+
   function relativeTime(iso) {
     if (!iso) return '';
     const t = Date.parse(iso);
@@ -189,12 +212,27 @@
 
   function metaLabel(s) {
     let text = stateLabel(s.state);
+    if (s.activity === 'needs_you' || s.activity === 'done') {
+      text += ' · ' + activityLabel(s.activity);
+    }
     if (s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null) {
       text += ' · 退出码 ' + s.exitCode;
     }
     const rel = relativeTime(s.lastOutputAt || s.createdAt);
     if (rel) text += ' · ' + rel;
     return text;
+  }
+
+  function updateDocumentTitle() {
+    const needs = sessions.filter((s) => s.activity === 'needs_you').length;
+    const cur = sessions.find((s) => s.id === currentId);
+    let title = 'claude-multi-session';
+    if (needs > 0) {
+      title = '(' + needs + ') 需要你 · ' + title;
+    } else if (cur && cur.activity === 'done') {
+      title = '✓ 完成 · ' + title;
+    }
+    document.title = title;
   }
 
   async function api(path, options) {
@@ -215,6 +253,7 @@
     if (err && err.status === 401) {
       stopPolling();
       disconnect();
+      disconnectEvents();
       showLogin();
       return true;
     }
@@ -224,6 +263,7 @@
   // ---------- login ----------
 
   function showLogin() {
+    disconnectEvents();
     loginEl.classList.remove('hidden');
     appEl.classList.add('hidden');
     tokenInput.focus();
@@ -232,6 +272,7 @@
   function showApp() {
     loginEl.classList.add('hidden');
     appEl.classList.remove('hidden');
+    connectEvents();
   }
 
   loginForm.addEventListener('submit', async (ev) => {
@@ -391,6 +432,8 @@
     const top = make('span', 'row-top');
     top.appendChild(make('span', 'dot ' + s.state));
     top.appendChild(make('span', 'row-name', s.name));
+    const act = activityBadge(s);
+    if (act) top.appendChild(act);
     body.appendChild(top);
     body.appendChild(make('span', 'row-meta', metaLabel(s)));
     body.addEventListener('click', () => selectSession(s));
@@ -418,6 +461,9 @@
   }
 
   function needsAttention(s) {
+    // hooks make "需要你" real (approval in #25); a crashed exit stays a
+    // fallback for Sessions whose hooks never reported.
+    if (s.activity === 'needs_you') return true;
     return s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null && s.exitCode !== 0;
   }
 
@@ -427,7 +473,7 @@
 
   function renderOverview() {
     const needs = sessions.filter(needsAttention);
-    const running = sessions.filter(isRunning);
+    const running = sessions.filter((s) => isRunning(s) && !needsAttention(s));
     const recent = sessions.filter((s) => !needsAttention(s) && !isRunning(s));
     fillOverviewGroup(overviewNeeds, overviewNeedsCount, needs, '没有需要你处理的会话');
     fillOverviewGroup(overviewRunning, overviewRunningCount, running, '没有运行中的会话');
@@ -435,6 +481,7 @@
     overviewCountEl.textContent = sessions.length
       ? sessions.length + ' 个会话'
       : '还没有会话';
+    updateDocumentTitle();
   }
 
   function fillOverviewGroup(container, countEl, list, emptyText) {
@@ -453,6 +500,8 @@
     top.appendChild(make('span', 'dot ' + s.state));
     top.appendChild(make('h3', 'card-name', s.name));
     top.appendChild(make('span', 'card-state ' + s.state, stateLabel(s.state)));
+    const act = activityBadge(s);
+    if (act) top.appendChild(act);
     card.appendChild(top);
     card.appendChild(make('p', 'card-cwd', s.cwd));
     card.appendChild(make('p', 'card-meta', metaLabel(s)));
@@ -528,7 +577,7 @@
       updateCwdOptions();
       renderSidebar();
       if (currentId) {
-        const cur = sessions.find((s) => s.id === currentId);
+        const cur = sessions.find((x) => x.id === currentId);
         if (!cur) {
           showOverview();
         } else {
@@ -539,6 +588,7 @@
       } else {
         renderOverview();
       }
+      updateDocumentTitle();
     } catch (err) {
       handleAuthError(err);
     }
@@ -576,6 +626,27 @@
     sessionClose.classList.remove('hidden');
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
+    renderHooksHint(s);
+    updateDocumentTitle();
+  }
+
+  // renderHooksHint explains why realtime events may be missing. Hooks do not
+  // run before the workspace trust dialog is accepted, and a Session started
+  // before hooks were configured has no settings to run.
+  function renderHooksHint(s) {
+    if (!s || s.state === 'exited' || s.adopted) {
+      hooksHintEl.classList.add('hidden');
+      hooksHintEl.textContent = '';
+      return;
+    }
+    let text = '';
+    if (s.trusted === false) {
+      text = '请先在终端接受信任，hooks 实时事件暂不可用。';
+    } else if (!s.hooksActive) {
+      text = '等待 hooks 事件；若一直没有，重启会话后生效。';
+    }
+    hooksHintEl.textContent = text;
+    hooksHintEl.classList.toggle('hidden', !text);
   }
 
   // ---------- views ----------
@@ -619,6 +690,7 @@
     if (changed) {
       timelineSeq++;
       timelineItems = [];
+      liveItems = [];
       timelineBefore = 0;
       timelineHasMore = false;
       timelineOlderLoaded = false;
@@ -868,6 +940,118 @@
     return Array.from(map.values()).sort((a, b) => a.offset - b.offset);
   }
 
+  // ---------- live hook items ----------
+
+  function statusRank(status) {
+    if (status === 'ok' || status === 'error') return 2;
+    if (status === 'running') return 1;
+    return 0;
+  }
+
+  // mergeToolItem overlays a live hook update onto an existing Tool Card. The
+  // Transcript keeps its richer fields (diff, todos, permission); the hook only
+  // makes status/result current, and a stale running event cannot reopen a
+  // completed card.
+  function mergeToolItem(history, live) {
+    const merged = Object.assign({}, history);
+    if (statusRank(live.status) >= statusRank(history.status)) {
+      if (live.status) merged.status = live.status;
+      if (live.result) merged.result = live.result;
+      if (live.truncated) merged.truncated = true;
+    }
+    if (!merged.input && live.input) merged.input = live.input;
+    if ((!merged.name || merged.name === 'unknown') && live.name) merged.name = live.name;
+    if (live.truncated) merged.truncated = true;
+    return merged;
+  }
+
+  function liveKey(item) {
+    if (item.kind === 'tool' && item.id) return 'tool:' + item.id;
+    if (item.kind === 'message' && item.role === 'user') return 'user:' + (item.text || '').trim();
+    if (item.kind === 'notice') return 'notice:' + (item.text || '');
+    return 'other:' + item.kind + ':' + item.offset;
+  }
+
+  // mergeLiveLists combines the server's live snapshot with locally received
+  // events, keeping one entry per logical item.
+  function mergeLiveLists(base, incoming) {
+    const out = [];
+    const index = new Map();
+    for (const item of (base || []).concat(incoming || [])) {
+      const key = liveKey(item);
+      if (index.has(key)) {
+        const i = index.get(key);
+        out[i] = item.kind === 'tool' ? mergeToolItem(out[i], item) : item;
+        continue;
+      }
+      index.set(key, out.length);
+      out.push(item);
+    }
+    return out;
+  }
+
+  // mergeTimeline renders Transcript history plus live hook items, deduping a
+  // live tool by tool_use_id and a live prompt by text.
+  function mergeTimeline(history, live) {
+    const out = history.slice();
+    const toolIndex = new Map();
+    out.forEach((it, i) => {
+      if (it.kind === 'tool' && it.id) toolIndex.set(it.id, i);
+    });
+    const prompts = new Set();
+    out.forEach((it) => {
+      if (it.kind === 'message' && it.role === 'user') prompts.add((it.text || '').trim());
+    });
+    for (const item of live) {
+      if (item.kind === 'tool' && item.id && toolIndex.has(item.id)) {
+        const i = toolIndex.get(item.id);
+        out[i] = mergeToolItem(out[i], item);
+        continue;
+      }
+      if (item.kind === 'message' && item.role === 'user' &&
+          prompts.has((item.text || '').trim())) {
+        continue;
+      }
+      out.push(item);
+    }
+    return out.sort((a, b) => a.offset - b.offset);
+  }
+
+  // nextLiveOffset sorts after Transcript byte offsets while staying inside
+  // JavaScript's safe integer range.
+  function nextLiveOffset() {
+    liveSeq += 1;
+    return Date.now() * 1000 + (liveSeq % 1000);
+  }
+
+  function truncateText(text, limit) {
+    if (!text || text.length <= limit) return text;
+    return text.slice(0, limit) + '\n…（内容已截断）';
+  }
+
+  function hookResultText(ev) {
+    let text = '';
+    if (ev.hook_event_name === 'PostToolUseFailure' && ev.error) {
+      text = ev.error;
+    } else {
+      const r = ev.tool_response;
+      if (typeof r === 'string') {
+        text = r;
+      } else if (r && typeof r === 'object') {
+        if (typeof r.stdout === 'string' || typeof r.stderr === 'string') {
+          const parts = [];
+          if (r.stdout) parts.push(r.stdout);
+          if (r.stderr) parts.push('[stderr]\n' + r.stderr);
+          text = parts.join('\n');
+        } else {
+          text = prettyJSON(r);
+        }
+      }
+    }
+    if (ev.is_interrupt) text = (text ? text + '\n' : '') + '[已中断]';
+    return truncateText(text, 32 * 1024);
+  }
+
   async function loadTimeline(older) {
     if (!currentId || timelineLoading) return;
     if (older && timelineBefore <= 0) return;
@@ -897,6 +1081,8 @@
         timelineItems = items;
         timelineBefore = tl.before || 0;
         timelineHasMore = !!tl.hasMore;
+        // Keep a locally received event that raced this response.
+        liveItems = mergeLiveLists(tl.liveItems || [], liveItems);
       }
     } catch (err) {
       if (seq !== timelineSeq) return;
@@ -936,13 +1122,13 @@
       timelineStatusEl.classList.remove('hidden');
     }
 
-    if (!timelineItems.length) {
+    if (!timelineItems.length && !liveItems.length) {
       if (!timelineUnavailable) {
         timelineItemsEl.appendChild(make('p', 'timeline-empty', '暂无时间线。Prompt Box 发送的内容会出现在这里。'));
       }
     } else {
       const frag = document.createDocumentFragment();
-      for (const item of timelineItems) frag.appendChild(renderItem(item));
+      for (const item of mergeTimeline(timelineItems, liveItems)) frag.appendChild(renderItem(item));
       timelineItemsEl.appendChild(frag);
     }
 
@@ -1536,6 +1722,173 @@
       default:
         break;
     }
+  }
+
+  // ---------- realtime events ----------
+
+  function connectEvents() {
+    if (eventsSocket) return;
+    if (eventsReconnectTimer) {
+      clearTimeout(eventsReconnectTimer);
+      eventsReconnectTimer = null;
+    }
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(proto + '://' + location.host + '/api/events');
+    eventsSocket = ws;
+
+    ws.onopen = () => {
+      if (eventsSocket === ws) eventsReconnectAttempt = 0;
+    };
+
+    ws.onmessage = (ev) => {
+      if (eventsSocket !== ws) return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.type === 'hook') handleHookFrame(msg);
+    };
+
+    ws.onclose = () => {
+      if (eventsSocket !== ws) return;
+      eventsSocket = null;
+      scheduleEventsReconnect();
+    };
+
+    ws.onerror = () => {
+      // onclose follows and schedules the retry.
+    };
+  }
+
+  function scheduleEventsReconnect() {
+    if (eventsReconnectTimer || !appEl || appEl.classList.contains('hidden')) return;
+    const delay = Math.min(30000, 1000 * Math.pow(2, eventsReconnectAttempt));
+    eventsReconnectAttempt++;
+    eventsReconnectTimer = setTimeout(() => {
+      eventsReconnectTimer = null;
+      connectEvents();
+    }, delay);
+  }
+
+  function disconnectEvents() {
+    if (eventsReconnectTimer) {
+      clearTimeout(eventsReconnectTimer);
+      eventsReconnectTimer = null;
+    }
+    eventsReconnectAttempt = 0;
+    if (eventsSocket) {
+      const ws = eventsSocket;
+      eventsSocket = null;
+      try { ws.close(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function handleHookFrame(msg) {
+    if (!msg || !msg.event) return;
+    const sid = msg.sessionId;
+    const s = sessions.find((x) => x.id === sid);
+    const prevActivity = s ? s.activity : '';
+    if (s) {
+      s.activity = msg.activity || s.activity;
+      s.hooksActive = true;
+    } else {
+      // A Session created elsewhere: fetch the list so it appears.
+      refreshSessions();
+    }
+
+    if (sid === currentId) {
+      applyTimelineEvent(msg.event);
+      if (currentSession && currentSession.id === sid) {
+        currentSession.activity = s ? s.activity : currentSession.activity;
+        currentSession.hooksActive = true;
+        updateHeader(currentSession);
+      }
+      renderTimeline();
+    }
+
+    if (prevActivity !== (s && s.activity)) {
+      renderSidebar();
+      renderOverview();
+      updateDocumentTitle();
+    }
+  }
+
+  // applyTimelineEvent mirrors a hook event into the live Timeline. It runs
+  // before the Transcript poll so tool calls appear as they happen.
+  function applyTimelineEvent(ev) {
+    switch (ev.hook_event_name) {
+      case 'PreToolUse':
+        upsertLiveTool(ev, 'running', '', false);
+        break;
+      case 'PostToolUse':
+        upsertLiveTool(ev, 'ok', hookResultText(ev), false);
+        break;
+      case 'PostToolUseFailure':
+        upsertLiveTool(ev, 'error', hookResultText(ev), false);
+        break;
+      case 'UserPromptSubmit':
+        if ((ev.prompt || '').trim()) {
+          liveItems.push({
+            kind: 'message',
+            role: 'user',
+            text: ev.prompt,
+            offset: nextLiveOffset(),
+            timestamp: new Date().toISOString()
+          });
+        }
+        break;
+      case 'SessionEnd': {
+        let text = '会话已结束';
+        if (ev.reason) text += '（' + ev.reason + '）';
+        liveItems.push({
+          kind: 'notice',
+          level: 'info',
+          text: text,
+          offset: nextLiveOffset(),
+          timestamp: new Date().toISOString()
+        });
+        break;
+      }
+      default:
+        break;
+    }
+    liveItems = mergeLiveLists(liveItems, []);
+  }
+
+  function upsertLiveTool(ev, status, result, truncated) {
+    const id = ev.tool_use_id || '';
+    const input = ev.tool_input && typeof ev.tool_input === 'object' ? ev.tool_input : null;
+    if (id) {
+      for (const item of liveItems) {
+        if (item.kind === 'tool' && item.id === id) {
+          if (ev.tool_name) item.name = ev.tool_name;
+          if (input) item.input = input;
+          if (statusRank(status) >= statusRank(item.status)) {
+            item.status = status;
+            if (result) item.result = result;
+            if (truncated) item.truncated = true;
+          }
+          return;
+        }
+      }
+      for (const item of timelineItems) {
+        if (item.kind === 'tool' && item.id === id) {
+          Object.assign(item, mergeToolItem(item, {
+            status, result, input, name: ev.tool_name, truncated
+          }));
+          return;
+        }
+      }
+    }
+    liveItems.push({
+      id: id,
+      kind: 'tool',
+      name: ev.tool_name || '工具',
+      input: input || {},
+      result: result || '',
+      status: status,
+      truncated: !!truncated,
+      offset: nextLiveOffset(),
+      timestamp: new Date().toISOString()
+    });
   }
 
   // ---------- appearance ----------

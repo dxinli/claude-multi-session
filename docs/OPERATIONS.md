@@ -91,6 +91,30 @@ claude update
 - **Prompt Box** 固定在底部安全区之上：Enter 发送、Shift+Enter 换行。它把文本写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用；要看补全列表时打开终端输入。
 - 顶栏终端按钮打开 **Terminal pane**（默认收起，手机全屏）。终端内可搜索输出、使用屏幕按键栏；关闭终端不影响会话，Prompt Box 仍可用。
 - Transcript 暂时缺失或会话是收养会话（没有 **Claude Session ID**）时，Timeline 显示“暂无时间线”与原因，不是错误页。
+- 托管会话还会通过 hooks 推送实时事件：工具调用在 Transcript 写入前就出现在 Timeline，`Stop`/`SubagentStop` 后状态显示“完成”；侧栏/总览徽标与浏览器标题也会跟着更新。Transcript 每 5 秒的刷新仍是最终对账，重复项按 `tool_use_id` 与 prompt 文本去重。
+- 若 Timeline 顶部提示“请先在终端接受信任”，说明该 Working Directory 还没有接受 Claude 的 workspace trust 对话框；hooks 在信任前不会运行。打开终端接受后，下一次事件会自动生效。服务不会写全局配置。
+
+## hooks 实时事件与信任
+
+每个托管 **Session** 启动时都带 `--settings <stateDir>/settings/<Session ID>.json`（0600），指向本机 `http://127.0.0.1:<port>/api/hooks/<Session ID>/<token>`。这份文件只增加 hooks，与用户自己的 hooks 合并；token 在文件里，不在命令行。
+
+- `SessionStart`、`PreToolUse` 用异步 command hook（curl），不阻塞 TUI；其余事件用短超时 HTTP hook。
+- hook 端点只接受 loopback 来源，并做 per-session token 常量时间比较。tailnet 客户端即使访问到端口也进不来。
+- `liveItems`、**Activity**（运行中/需要你/完成）只存在内存中；服务重启后清空，下一次 hook 事件重建。历史仍以 Transcript 为准。
+- 需要你（等待权限）由 #25 的 PermissionRequest 卡片设置；本版本只定义并显示该状态，权限仍回落到终端。
+- 服务不可达或 settings 写入失败时 fail-open：会话照常运行，页面提示去终端处理。
+
+### 手工验收 hooks
+
+自动化测试只发 fixture payload，不启动真实 `claude`。真实 hooks 按下面步骤验收（建议用隔离实例）：
+
+1. 用 `--port 4291 --socket cms_accept --state-dir /tmp/cms-accept` 启动，登录并新建一个已信任目录的 **Session**。
+2. 确认 `/tmp/cms-accept/settings/<Session ID>.json` 存在且权限为 `600`，内容里的 URL 带该会话 ID 与 token；`tmux -L cms_accept display-message -t cms_<id> -p '#{pane_start_command}'` 应能看到 `--settings`。
+3. 在 Prompt Box 发送 prompt。Transcript 尚未写入时，Tool Card 应已经以“运行中”出现，随后变成完成/失败；`Stop` 后侧栏与标题显示“完成”，重新发 prompt 后回到运行中。
+4. 打开终端查看 `/status` 或重启会话，确认 `SessionStart` 已让“等待 hooks 事件”提示消失；服务重启后 tmux 会话仍在，收到下一条事件后状态恢复（内存状态不持久）。
+5. 新建一个未在 `~/.claude.json` 中信任的目录的 **Session**：TUI 停在信任对话框，Timeline 顶部显示“请先在终端接受信任”。在终端接受后，发送 prompt 应恢复实时事件，且全局配置没有被服务改写。
+
+验收结束后 `tmux -L cms_accept kill-server`，删除 `/tmp/cms-accept`。
 
 ## 验收真实 TUI
 
@@ -140,11 +164,12 @@ claude update
 - Timeline 读取 `<projectsDir>/<encoded-cwd>/<claude-session-id>.jsonl`。`projectsDir` 默认 `~/.claude/projects`，可在 `config.json` 覆盖；手工验收时也可指向独立的 fixture 目录。
 - 编码规则是 cwd 中每个非 `[A-Za-z0-9]` 的 UTF-16 code unit 变成 `-`，不可逆；不要从目录名反推 cwd。
 - 网页不请求外部网络：xterm 5.5.0、addon-fit 0.10.0、addon-search 0.15.0、marked 12.0.2、DOMPurify 3.1.6 都内嵌在二进制里，版本与 sha256 记录在 `web/vendor/*/VERSION`。
-- Timeline 是只读的；hooks 实时事件与权限卡片由后续 ticket 接入，当前权限结果只来自 Transcript。
+- Timeline 的实时部分来自 hooks，历史与重连来自 Transcript。权限卡片（等待你批准/拒绝）由 #25 接入；当前权限结果只来自 Transcript 或终端原生弹窗。
 
 ## 日志与状态
 
 - 日志：`journalctl --user -u claude-multi-session -f`
 - 配置：`~/.config/claude-multi-session/config.json`（0600）
 - 状态：`~/.local/state/claude-multi-session/sessions.json`
+- per-session hooks settings：`~/.local/state/claude-multi-session/settings/<Session ID>.json`（0600）
 - tmux：`tmux -L cms ls`（私有 server；除非调试，不要在这里直接管理会话）

@@ -22,6 +22,10 @@ _避免_：cwd、项目根、工作区
 **Session** 的生命周期位置：`running`、`attached` 或 `exited`。
 _避免_：状态码、status
 
+**Activity**（活动状态）：
+**Session** 当前回合的实时状态，来自 hooks：`running`、`needs_you`、`done`；只存在内存中，服务重启后清空，由下一次 hook 事件重建。它与 **Session State** 独立：`done` 的会话进程仍在 `running`。
+_避免_：状态、status、阶段
+
 **Adopted Session**（收养会话）：
 没有元数据的 `cms_*` tmux 会话，服务启动对账时补建元数据并接管；它没有 **Claude Session ID**，只能以“新对话”重启。
 _避免_：孤儿、外来会话

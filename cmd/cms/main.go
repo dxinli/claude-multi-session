@@ -88,6 +88,9 @@ func run() error {
 		ProjectsDir: cfg.ProjectsDir,
 		Logger:      loggerAdapter{logger},
 		ClaudePath:  cfg.ClaudePath,
+		// Hooks always call back over loopback, even though the page listener
+		// is 0.0.0.0: the endpoint rejects non-loopback callers.
+		HookBaseURL: fmt.Sprintf("http://127.0.0.1:%d", cfg.Port),
 	})
 	if err != nil {
 		return fmt.Errorf("初始化会话管理失败: %w", err)

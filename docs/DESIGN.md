@@ -10,10 +10,12 @@
 ```
 浏览器（Timeline + xterm.js）
    │  HTTP：会话列表/总览、Timeline、Prompt Box、新建/重命名/重启/关闭、版本/更新
-   │  WS：  终端 input ↓，output/scrollback ↑
+   │  WS：  终端 input ↓，output/scrollback ↑；/api/events hook 事件 ↑
    ▼
 Go 服务 ── tmux (-L cms) ── pane ── claude (TUI)
-   │            ▲
+   │            ▲                    │
+   │            │                    └── --settings <stateDir>/settings/<id>.json
+   │            │                        └── hooks → 127.0.0.1/api/hooks/<id>/<token>
    │            └── pipe-pane ── FIFO ── Live Output
    ├── Attach PTY（键盘输入，输出被丢弃）
    └── Transcript（~/.claude/projects/<encoded-cwd>/<id>.jsonl）── Timeline
@@ -28,9 +30,11 @@ Go 服务 ── tmux (-L cms) ── pane ── claude (TUI)
 - 一个承载 **Live Output** 的 `pipe-pane` FIFO；
 - 一个 1 MiB 的 **Live Output** 环形缓冲区，用于 **Replay**；
 - 一个由 **Claude Session ID** 定位的 **Transcript**，用于渲染 **Timeline**；
+- 一份 0600 的 per-session settings 文件（`--settings` 注入）与一个只存在状态目录里的 hook token；
+- 内存中的 **Activity** 与尚未写进 **Transcript** 的实时 Timeline 项；
 - 零个或多个 **Attach** 订阅者。
 
-**Timeline** 与终端是两条独立的数据路径（ADR-0005）：Timeline 读 Transcript，终端读 **Live Output**。托管会话的 Prompt Box 走一条最小的 HTTP 输入端点，写入同一个 **Attach PTY**。
+**Timeline** 与终端是两条独立的数据路径（ADR-0005）：Timeline 的即时部分来自 hooks，历史与重连来自 **Transcript**；终端读 **Live Output**。托管会话的 Prompt Box 走一条最小的 HTTP 输入端点，写入同一个 **Attach PTY**。
 
 ## 2. 为什么是这个形态
 
@@ -48,13 +52,14 @@ cmd/cms/main.go            参数、装配、优雅关闭
 internal/config            配置文件、token 生成、roots、projectsDir
 internal/tmux              socket "cms" 上的命令封装；不含策略
 internal/session           Manager、Session、环形缓冲、元数据、生命周期
+internal/hooks             per-session settings、hook 事件模型、workspace trust
 internal/transcript        定位/解析/分页 Transcript，生成 Timeline 视图模型
 internal/claude            版本、更新、二进制路径解析
-internal/server            HTTP 处理器、鉴权、WebSocket
+internal/server            HTTP 处理器、鉴权、WebSocket、hook 端点与事件广播
 web/                       内嵌页面（index.html、app.js、style.css、vendor）
 ```
 
-`internal/tmux` 是薄适配层：执行命令、解析输出。`internal/session` 拥有策略与状态，并把 Timeline 请求转给 `internal/transcript`。`internal/transcript` 是纯读取/解析层：接受项目目录、Working Directory 与 **Claude Session ID**，不依赖 tmux 或 HTTP。`internal/server` 拥有传输与鉴权。任何包都不导入 web 层。
+`internal/tmux` 是薄适配层：执行命令、解析输出。`internal/session` 拥有策略与状态，并把 Timeline 请求转给 `internal/transcript`。`internal/transcript` 是纯读取/解析层：接受项目目录、Working Directory 与 **Claude Session ID**，不依赖 tmux 或 HTTP。`internal/hooks` 只负责 settings 形状、事件字段与 Claude 配置里的 trust 读取，不依赖 tmux。`internal/server` 拥有传输与鉴权。任何包都不导入 web 层。
 
 ## 4. 会话生命周期
 
@@ -177,9 +182,19 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 - 订阅者通道带缓冲；慢客户端丢弃分块，而不是阻塞会话。它的下一次 **Replay** 会恢复最近的全部输出。
 - Origin 必须等于请求主机；鉴权 cookie 必须有效。
 
+`GET /api/events?session=<Session ID>` 是页面的实时事件流，可选 `session` 过滤；鉴权与 Origin 规则同终端 WS。它是独立于终端 **Attach** WebSocket 的、经 cookie 认证的事件流，服务端 → 客户端有三类帧：
+
+```json
+{"type":"hook","sessionId":"<Session ID>","activity":"running","event":{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"toolu_1","tool_input":{...}}}
+{"type":"permission","sessionId":"<Session ID>","activity":"needs_you","card":{"id":"...","sessionId":"...","toolName":"Bash","toolInput":{...}}}
+{"type":"permission_resolved","sessionId":"<Session ID>","activity":"running","cardId":"...","decision":"allow"}
+```
+
+`hook` 帧的 `event` 是 Claude Code hook 的原始字段；`activity` 是事件处理后的 **Activity**。`permission` 与 `permission_resolved` 是权限卡片挂起与解决的通知。每帧只广播给匹配的订阅者；慢客户端丢帧，页面用 5 秒 Timeline 对账补齐。
+
 ## 8. HTTP API
 
-除 `/api/login` 外，所有 `/api/` 路由都要求 cookie。
+除 `/api/login` 外，所有 `/api/` 路由都要求 cookie。唯一例外是 `POST /api/hooks/{session}/{token}`：它由 Claude Code 调用，用 URL 路径里的 per-session token 鉴权，而不是 cookie（仍只接受 loopback `RemoteAddr`，见 §11）。
 
 | 方法 | 路径 | 请求 / 结果 |
 | --- | --- | --- |
@@ -194,9 +209,22 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
 | GET | `/api/claude` | `{"version","path","error?"}`；版本不可用时仍为 200，带 `error` |
 | POST | `/api/claude/update` | 执行 `claude update`：成功 `{"output","version"}`，失败 500 带 `output` 与 `error`，并发 409 |
+| POST | `/api/hooks/{session}/{token}` | Claude hook 回调；只接受 loopback，token 常量时间比较 → 204；未知会话 404，token 错 401，坏 payload 400，超过 1 MiB 413 |
+| GET | `/api/events?session={id}` | hook 事件 WebSocket 升级；`session` 可省略，未知会话 404 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
-Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`adopted?`（`true` 表示收养会话）。
+Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`adopted?`（`true` 表示收养会话）、`trusted`、`activity?`（`running` / `needs_you` / `done`）、`hooksActive`。`trusted` 来自 Claude 配置里的 workspace trust；`activity` 与 `hooksActive` 只存在内存中，服务重启后从下一次事件重建。
+
+### hooks 控制面与实时事件
+
+- 每个托管 **Session** 在 Create、Restart 与启动对账（仅活着的托管会话）时写 `<stateDir>/settings/<Session ID>.json`，Close 与过期清理时删除。目录 0700、文件 0600，写入是临时文件 + rename。
+- settings 只包含 hooks：`SessionStart` 与 `PreToolUse` 用 `type:"command"` + `async:true` 的 curl（SessionStart 不支持 HTTP hook，且两者都不能阻塞 TUI）；`UserPromptSubmit`、`PostToolUse`、`PostToolUseFailure`、`Stop`、`SubagentStop`、`SessionEnd` 用 `type:"http"`，超时 5 秒（SessionEnd 1 秒）。不注册 `PermissionRequest`（#25）。
+- pane 命令为 `--session-id/--resume <ClaudeSessionID> --settings <path>`；`--bare`、`--safe-mode` 会关闭 hooks，永不使用。hook token 在 URL 路径，不在 argv；token 持久化在 `sessions.json`，服务重启后重写同一份 settings，运行中的 pane 仍然认得。
+- hook 端点只接受 loopback `RemoteAddr`：页面监听仍是 `0.0.0.0`，但 tailnet 调用即使拿到 token 也得到 403。
+- 事件落到内存：`PreToolUse` 建/更新 running **Tool Card**（按 `tool_use_id`），`PostToolUse`/`PostToolUseFailure` 更新同一卡片；`UserPromptSubmit` 镜像 prompt；`SessionStart`/`UserPromptSubmit` 置 **Activity** 为 `running`，`Stop`/`SubagentStop`/`SessionEnd` 置 `done`。工具事件只更新卡片，不碰 **Activity**：`PreToolUse` 是异步 command hook，可能晚于结果或 Stop 到达，不能把 `ok`/`error` 或“完成”改回去。`needs_you` 由 #25 的 PermissionRequest 设置，工具事件也不会清除它。
+- 实时项（`liveItems`）按会话保留最新 200 条，避免长会话无限增长；它们会在下一次 **Transcript** 对账后并入历史或被去重。
+- `GET /api/sessions/{id}/timeline` 的最新页新增 additive 的 `liveItems`：hook 项若已有同 `tool_use_id` 的 **Transcript** 卡片，就在原卡片上更新 status/result（不重复），用户 prompt 按文本去重；其余放入 `liveItems`。更旧页保持纯 **Transcript**，分页游标语义不变。
+- workspace trust：只读 `~/.claude.json`（遵守 `CLAUDE_CONFIG_DIR`）中 `projects["<abs path>"].hasTrustDialogAccepted`，先精确匹配 cwd，再向父目录查找；解析结果按配置文件路径 + mtime + size 缓存，避免每次列表刷新重复读取大文件；绝不写全局配置。
 
 ### Timeline
 
@@ -222,7 +250,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - 上限：单条结果 32 KiB、diff 2000 行、tool input 64 KiB；超限时截断并置 `truncated`。图片只显示占位文字，不内嵌 base64。
 - 分页以行首字节偏移为游标：默认 100、最大 500；不带 `before` 返回最新一页，`before` 为下一页（更旧）的游标。时间戳不参与排序或分页。
 - Transcript 缺失、不可读或 Session 没有 **Claude Session ID** 时返回 200、空 `items`、`unavailable:true` 与 `reason`，不是 500。
-- 只读：本 ticket 不接 hooks 实时事件；未加载更早页时，页面每 5 秒重新读最新一页并保留用户已展开的卡片。加载更早页后暂停自动刷新，重新选中会话恢复。
+- 实时：最新页合并 hooks 的 `liveItems`，与 **Transcript** 按 `tool_use_id`/prompt 文本去重；未加载更早页时，页面每 5 秒重新读最新一页并保留用户已展开的卡片。加载更早页后暂停自动刷新，重新选中会话恢复。权限卡片仍由 #25 接入，本 ticket 不返回权限决定。
 
 `POST /api/sessions/{id}/input` 是 Prompt Box 的输入通道，接受 base64 字节并写入 **Attach PTY**；解码后上限 64 KiB（与 WebSocket 输入帧一致），请求体上限 128 KiB。Session 未连接时返回 409。
 
@@ -244,7 +272,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - `token` 缺失时用 32 个随机字节生成。
 - `claudePath` 可以为空：依次解析 `~/.local/bin/claude`、`PATH`。
 - `projectsDir` 是 **Transcript** 的根目录，默认 `~/.claude/projects`；测试与隔离实例可以覆盖它。
-- 状态文件 `<stateDir>/sessions.json` 保存 Session 元数据；写入是原子的（临时文件 + rename）。
+- 状态文件 `<stateDir>/sessions.json` 保存 Session 元数据（含 per-session hook token）；写入是原子的（临时文件 + rename），权限 0600。
+- per-session Claude settings 位于 `<stateDir>/settings/<Session ID>.json`，权限 0600；目录 0700。
 - FIFO 位于 `<stateDir>/pipes/`。
 - tmux 配置位于 `~/.config/claude-multi-session/tmux.conf`。
 
@@ -252,9 +281,11 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 一个页面，普通 JS，无构建。默认是 **总览**；选中 **Session** 后进入 **Timeline**，终端降为可收起的 **Terminal pane**。两者共用侧栏与顶栏。
 
-- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** 分组展示 **Session** 卡片。当前规则：非零退出码进入“需要你”（hooks 权限卡片接入后扩展为等待审批），`running`/`attached` 进入“运行中”，其余 `exited` 进入“最近结束”。卡片显示状态点、名字、状态、**Working Directory**、最后输出时间，并提供重启/新对话/重命名/关闭。手机单列。
-- **侧栏**：**Session** 按 **Working Directory** 分组，组头显示目录名与数量，悬停看完整路径；每行只保留重命名与关闭，重启/新对话在总览卡片与顶栏会话菜单里，保持行宽。手机收进带遮罩的抽屉。
+- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** 分组展示 **Session** 卡片。**需要你** 先看 **Activity** 的 `needs_you`（#25 的权限等待），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”。卡片显示状态点、名字、状态、**Working Directory**、最后输出时间，并提供重启/新对话/重命名/关闭。手机单列。
+- **侧栏**：**Session** 按 **Working Directory** 分组，组头显示目录名与数量，悬停看完整路径；每行只保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与顶栏会话菜单里，保持行宽。手机收进带遮罩的抽屉。
 - **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、权限结果与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
+- **实时增量**：登录后建立全局 `/api/events` 连接；`PreToolUse` 立即插入/更新 running Tool Card，`PostToolUse`/`PostToolUseFailure` 更新 status/result，`UserPromptSubmit` 镜像 prompt，`SessionEnd` 插入结束 notice。5 秒 Timeline 轮询仍是 **Transcript** 对账来源；渲染时按 `tool_use_id` 与 prompt 文本去重，避免同一项出现两次。
+- **状态提示**：**Activity** 驱动侧栏/卡片徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。Timeline 顶部在 workspace 未信任时提示“请先在终端接受信任”，在尚未收到首个 hook 事件时提示重启后生效。
 - **分页**：进入会话先取最新 100 条；有更早内容时顶部显示“加载更早”，用响应里的 `before` 字节偏移继续取，插入时保持滚动位置。
 - **Prompt Box**：固定在 Timeline 底部安全区之上。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
 - **Terminal pane**：默认收起；顶栏终端按钮展开（手机全屏覆盖）。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。
@@ -272,7 +303,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - MVP 不做 TLS；Tailscale 加密传输并控制谁能到达主机。
 - 服务以用户身份运行，所以访问即等于 shell 访问。token 是 Tailscale 之外的唯一边界。
 - **Working Directory** 校验为已存在的目录；允许的 roots 只是 UI 便利，不是沙箱。
-- `tmux` socket、配置、状态和 FIFO 权限均为 0600。
+- `tmux` socket、配置、状态、settings 文件与 FIFO 权限均为 0600（settings 目录 0700）。
+- hook 端点不走 cookie，凭 URL 路径里的 per-session token（常量时间比较）；即使 token 泄露，也只接受 loopback `RemoteAddr`，tailnet 客户端无法调用。
 - 更新以同一用户身份执行 `claude update`，带超时并捕获输出。
 
 ## 12. 端口与启动
@@ -312,6 +344,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - Timeline 的 HTTP 测试用 fixture Transcript 覆盖：正常消息/工具/权限、半截行、缺失文件、坏游标、分页与 Prompt Box 输入；真实 `claude` 不启动。
 - `internal/transcript` 的纯单元测试用 fixture 覆盖：项目目录编码（含非 BMP 字符）、正常解析、并行工具结果配对、回滚分支、`isMeta`/`isSidechain` 噪声、缺失 Transcript、超大结果/diff 截断、按字节偏移分页。
 - 其他纯单元测试：Session 命名与后缀规则、**Replay** 在转义序列边界处的裁剪、pane 命令的 shell 引号与参数形状（用 `sh -c` 实跑，假 claude 打印 argv；不启动真实 claude）。
+- hooks 测试：settings 文件模式/URL/事件列表/超时、pane 命令含 `--settings` 且不含 `--bare`/`--safe-mode`、token 不进 argv；hook 端点的 loopback 拒绝、错误 token、未知会话、非法 JSON、超大 body；事件广播与 `session` 过滤；**Activity** 迁移（含 late PreToolUse 不降级卡片/不撤销 done、未知事件不改状态）；liveItems 上限；`MergeLive` 的 tool_use_id 与 prompt 去重。fixture payload 在 `internal/hooks/testdata/`。
+- workspace trust 用临时 `~/.claude.json` 测试精确匹配与父目录继承、缓存随 mtime/size 失效，并断言只读不写。
 - 测试断言边界上可观察的行为，不测内部 goroutine 结构、字段名或私有辅助函数；行为坏掉时测试必须失败。
 - 任何测试都不启动真实 `claude` 或模型；真实 TUI、`/ship` 补全、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖（步骤见 `docs/OPERATIONS.md`，记录见 `docs/acceptance.md`）。
 - 交付前 `go test ./...` 必须通过。
@@ -325,9 +359,10 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - 是否允许任意绝对 **Working Directory**，还是仅限配置的 roots；目前两者都允许，roots 仅作选择器默认值。
 - 环形缓冲区大小：每个 **Session** 1 MiB；会话很多时再评估。
 - Timeline 的显示上限（结果 32 KiB、diff 2000 行、input 64 KiB）是否合适；真实会话里再观察。
-- Timeline 未加载更早页时每 5 秒重读最新一页；hooks 实时事件（后续 ticket）接入后应改为增量更新。
+- Timeline 未加载更早页时每 5 秒重读最新一页；hooks 实时事件已接入，轮询保留为 Transcript 对账。
 - 回滚后的分支、compact 边界与并行工具结果目前按父链 + `tool_use_id` 补全；真实数据里出现新形态时再调整。
-- “需要你”当前用非零退出码占位，waiting-for-approval 由权限卡片 ticket 接管。
+- “需要你”现在由 **Activity** 的 `needs_you` 驱动，#24 只定义状态与设置入口，#25 的 PermissionRequest 才会真正设置它；非零退出码保留为 fallback。
+- **Activity** 与 hook 实时项（`liveItems`）不持久化：服务重启后清空，由下一次 hook 事件重建，历史仍以 **Transcript** 为准。
 
 ## 18. 页面外观模型
 

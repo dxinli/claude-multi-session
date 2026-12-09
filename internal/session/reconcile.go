@@ -99,6 +99,13 @@ func (m *Manager) restoreSession(ctx context.Context, s *Session, info tmux.Sess
 		return nil
 	}
 	s.prepareReconnect(m.opts.RingSize)
+	// The pane may have been started with --settings before the service
+	// restarted; rewrite the file so it remains readable and carries the same
+	// persisted token. Adopted Sessions were not started by this service, so
+	// they have no --settings to refresh.
+	if s.meta.TmuxName == "" {
+		m.ensureHookSettings(s)
+	}
 	if err := m.attachExisting(ctx, s); err != nil {
 		return err
 	}
@@ -217,6 +224,7 @@ func (m *Manager) prune(now time.Time) int {
 	for _, s := range drop {
 		id := s.meta.ID
 		_ = os.Remove(filepath.Join(m.opts.StateDir, "pipes", id+".fifo"))
+		m.removeHookSettings(id)
 		m.opts.Logger.Info("清理过期会话", "id", id)
 	}
 	return len(drop)
