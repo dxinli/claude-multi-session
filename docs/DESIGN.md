@@ -334,7 +334,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - **状态提示**：**Activity** 驱动侧栏/卡片徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。权限货架在 workspace 未信任时提示“权限卡片与 hooks 实时事件暂不可用，请打开终端接受信任并处理权限弹窗”；尚未收到首个 hook 事件时 Timeline 顶部提示重启后生效。
 - **分页**：进入会话先取最新 100 条；有更早内容时顶部显示“加载更早”，用响应里的 `before` 字节偏移继续取，插入时保持滚动位置。
 - **Composer**：聊天卡片底部，只在托管会话显示；上方是静态格式工具栏，下方是 `+`、Ask/模型芯片与上下文百分比（均为静态展示），右侧发送按钮可用。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
-- **Terminal dock**：默认收起；标题栏的终端按钮展开（手机全屏覆盖）。dock 带 `terminal` 标签、`Terminal 1` 标签、搜索与折叠/关闭；`Terminal 2` 与 `+` 是静态占位。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。
+- **Terminal dock**：默认收起；标题栏的终端按钮展开（手机全屏覆盖）。dock 带 `terminal` 标签、`Terminal 1` 标签、搜索与折叠/关闭；`Terminal 2` 与 `+` 是静态占位。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连，重新选中会话或重启时恢复。
 - 新建会话：侧栏「＋ 新建会话」或标题栏 `+` 展开表单，**Working Directory** 从 `GET /api/roots` 的候选生成快捷芯片，另有 datalist 候选与已用 cwd，直接输入绝对路径也可。
 - **标题栏**：左侧会话标签（每页一个托管会话，可切换到已打开的观察会话）与 `+`；右侧主题切换、右栏开关、终端开关、齿轮菜单（外观；更新；关于：claude 版本）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态、返回总览与会话菜单。连接状态在侧栏顶部。
 - 外观设置：主题（深/浅）、终端字体族（系统/JetBrains/Cascadia/Noto）、终端字号 12–28、光标闪烁。设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
