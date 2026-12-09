@@ -2250,10 +2250,10 @@ hooksHintEl.classList.add('hidden');
         changesFilesEl.appendChild(row);
       }
     }
-    renderDiff();
+    renderSelectedDiff();
   }
 
-  function renderDiff() {
+  function renderSelectedDiff() {
     if (!diffHeadEl || !diffCodeEl) return;
     diffHeadEl.textContent = '';
     const code = document.createElement('code');
