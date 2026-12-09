@@ -80,6 +80,9 @@ type Info struct {
 	ExitCode     *int      `json:"exitCode,omitempty"`
 	Cols         int       `json:"cols"`
 	Rows         int       `json:"rows"`
+	// ClaudeSessionID lets the page say whether a close can be resumed. It is
+	// empty for an adopted Session with no recoverable conversation.
+	ClaudeSessionID string `json:"claudeSessionId,omitempty"`
 	// Adopted marks an Adopted Session, which has no conversation to resume.
 	Adopted bool `json:"adopted,omitempty"`
 	// Trusted reports whether Claude Code has accepted the workspace trust
@@ -463,14 +466,15 @@ func (s *Session) Info() Info {
 		state = StateAttached
 	}
 	info := Info{
-		ID:           s.meta.ID,
-		Name:         s.meta.Name,
-		Cwd:          s.meta.Cwd,
-		State:        state,
-		CreatedAt:    s.meta.CreatedAt,
-		LastOutputAt: s.last,
-		Cols:         s.meta.Cols,
-		Rows:         s.meta.Rows,
+		ID:              s.meta.ID,
+		Name:            s.meta.Name,
+		Cwd:             s.meta.Cwd,
+		State:           state,
+		CreatedAt:       s.meta.CreatedAt,
+		LastOutputAt:    s.last,
+		Cols:            s.meta.Cols,
+		Rows:            s.meta.Rows,
+		ClaudeSessionID: s.meta.ClaudeSessionID,
 		// An adopted Session whose conversation ID was recovered from the
 		// pane command is no longer conversation-less: it can resume.
 		Adopted:     s.meta.TmuxName != "" && s.meta.ClaudeSessionID == "",

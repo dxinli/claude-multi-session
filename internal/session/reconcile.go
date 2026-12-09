@@ -224,6 +224,7 @@ func (m *Manager) prune(now time.Time) int {
 	for _, s := range drop {
 		delete(m.sessions, s.meta.ID)
 	}
+	m.pruneClosedLocked(now)
 	if len(drop) > 0 {
 		m.persistLocked()
 	}

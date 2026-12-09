@@ -533,6 +533,71 @@ func TestSessionListCreateRenameClose(t *testing.T) {
 	}
 }
 
+// TestRecentlyClosedAPI covers the 最近关闭 surface: closing records the
+// Session, reopening resumes it, and deleting forgets the record.
+func TestRecentlyClosedAPI(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	t.Cleanup(func() { env.mgr.Shutdown() })
+	s, err := env.mgr.Create(ctx, "closed-api", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := s.Meta()
+
+	resp, data := env.req(t, http.MethodGet, "/api/closed", "")
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(data)) != "[]" {
+		t.Fatalf("closed list = %d %s, want empty", resp.StatusCode, data)
+	}
+
+	resp, data = env.req(t, http.MethodDelete, "/api/sessions/"+old.ID, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("close = %d (%s)", resp.StatusCode, data)
+	}
+	resp, data = env.req(t, http.MethodGet, "/api/closed", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("closed list = %d (%s)", resp.StatusCode, data)
+	}
+	var closed []session.ClosedInfo
+	if err := json.Unmarshal(data, &closed); err != nil {
+		t.Fatalf("decode closed %q: %v", data, err)
+	}
+	if len(closed) != 1 || closed[0].ID != old.ID || closed[0].ClaudeSessionID != old.ClaudeSessionID {
+		t.Fatalf("closed = %+v, want the closed Session", closed)
+	}
+
+	resp, data = env.req(t, http.MethodPost, "/api/closed/"+old.ID+"/reopen", "")
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("reopen = %d (%s)", resp.StatusCode, data)
+	}
+	reopened := decodeSession(t, data)
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), reopened.ID) })
+	if reopened.ID == old.ID {
+		t.Fatal("reopen reused the old Session ID")
+	}
+	if reopened.ClaudeSessionID != old.ClaudeSessionID {
+		t.Fatalf("reopened Claude Session ID = %q, want %q", reopened.ClaudeSessionID, old.ClaudeSessionID)
+	}
+
+	// Close the reopened Session, then delete its record permanently.
+	resp, _ = env.req(t, http.MethodDelete, "/api/sessions/"+reopened.ID, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("close reopened = %d", resp.StatusCode)
+	}
+	resp, data = env.req(t, http.MethodDelete, "/api/closed/"+reopened.ID, "")
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete closed = %d (%s)", resp.StatusCode, data)
+	}
+	_, data = env.req(t, http.MethodGet, "/api/closed", "")
+	if strings.TrimSpace(string(data)) != "[]" {
+		t.Fatalf("closed after delete = %s, want empty", data)
+	}
+	resp, _ = env.req(t, http.MethodDelete, "/api/closed/"+reopened.ID, "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete missing closed = %d, want 404", resp.StatusCode)
+	}
+}
+
 func writeInput(t *testing.T, conn *websocket.Conn, text string) {
 	t.Helper()
 	input := base64.StdEncoding.EncodeToString([]byte(text))

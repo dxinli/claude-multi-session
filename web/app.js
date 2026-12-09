@@ -89,6 +89,8 @@
   const overviewRecentCount = el('overview-recent-count');
   const overviewObserved = el('overview-observed');
   const overviewObservedCount = el('overview-observed-count');
+  const overviewClosed = el('overview-closed');
+  const overviewClosedCount = el('overview-closed-count');
 
   const stageEl = el('stage');
   const sessionTabs = el('session-tabs');
@@ -136,6 +138,9 @@
   // the sidebar/overview tree with managed Sessions but has no PTY, no
   // rename/restart/close, and no Prompt Box.
   let observed = [];
+  // closed is the server's "最近关闭" list: metadata kept after an explicit
+  // close so the conversation can be resumed (or started fresh) for 7 days.
+  let closed = [];
   let roots = [];
   let currentId = null;
   let currentSession = null;
@@ -447,15 +452,17 @@
 
   async function boot() {
     try {
-      const [list, observedList, rootInfo] = await Promise.all([
+      const [list, observedList, closedList, rootInfo] = await Promise.all([
         api('/api/sessions'),
         api('/api/observed'),
+        api('/api/closed'),
         api('/api/roots').catch(() => ({ roots: [] }))
       ]);
       roots = (rootInfo && rootInfo.roots) || [];
       showApp();
       sessions = list || [];
       observed = observedList || [];
+      closed = closedList || [];
       updateCwdOptions();
       showOverview();
       loadClaudeInfo();
@@ -739,12 +746,73 @@
     fillOverviewGroup(overviewNeeds, overviewNeedsCount, needs, '没有需要你处理的会话');
     fillOverviewGroup(overviewRunning, overviewRunningCount, running, '没有运行中的会话');
     fillOverviewGroup(overviewRecent, overviewRecentCount, recent, '还没有结束的会话');
+    renderOverviewClosed();
     renderOverviewObserved();
-    const total = sessions.length + observed.length;
-    overviewCountEl.textContent = total
-      ? sessions.length + ' 个会话' + (observed.length ? ' · ' + observed.length + ' 个观察会话' : '')
-      : '还没有会话';
+    const total = sessions.length + observed.length + closed.length;
+    const parts = [];
+    if (sessions.length) parts.push(sessions.length + ' 个会话');
+    if (observed.length) parts.push(observed.length + ' 个观察会话');
+    if (closed.length) parts.push(closed.length + ' 个最近关闭');
+    overviewCountEl.textContent = total ? parts.join(' · ') : '还没有会话';
     updateDocumentTitle();
+  }
+
+  // renderOverviewClosed draws the 7-day "recently closed" records. Reopen
+  // resumes the conversation when its Claude Session ID is known; otherwise it
+  // starts a fresh one. Delete forgets the record permanently.
+  function renderOverviewClosed() {
+    overviewClosed.textContent = '';
+    overviewClosedCount.textContent = String(closed.length);
+    if (!closed.length) {
+      overviewClosed.appendChild(make('p', 'group-empty', '没有最近关闭的会话'));
+      return;
+    }
+    for (const c of closed) overviewClosed.appendChild(renderClosedCard(c));
+  }
+
+  function renderClosedCard(c) {
+    const card = make('article', 'overview-card closed-card');
+    const top = make('div', 'card-top');
+    top.appendChild(make('span', 'dot exited'));
+    top.appendChild(make('h3', 'card-name', c.name || c.cwd || '已关闭会话'));
+    top.appendChild(make('span', 'card-state exited', '已关闭'));
+    card.appendChild(top);
+    card.appendChild(make('p', 'card-cwd', c.cwd || '未知目录'));
+    card.appendChild(make('p', 'card-meta',
+      '关闭于 ' + (relativeTime(c.closedAt) || '刚刚') +
+      (c.claudeSessionId ? ' · 可恢复对话' : ' · 只能新对话')));
+    const actions = make('div', 'card-actions');
+    actions.appendChild(miniButton(c.claudeSessionId && !c.adopted ? '恢复对话' : '新对话',
+      () => reopenClosed(c)));
+    const del = miniButton('彻底删除', () => deleteClosed(c));
+    del.classList.add('danger');
+    actions.appendChild(del);
+    card.appendChild(actions);
+    actions.addEventListener('click', (ev) => ev.stopPropagation());
+    return card;
+  }
+
+  async function reopenClosed(c) {
+    sessionError.textContent = '';
+    try {
+      const created = await api('/api/closed/' + encodeURIComponent(c.id) + '/reopen', { method: 'POST' });
+      await refreshSessions();
+      const picked = sessions.find((s) => s.id === created.id) || created;
+      selectSession(picked);
+    } catch (err) {
+      if (!handleAuthError(err)) sessionError.textContent = '恢复失败：' + err.message;
+    }
+  }
+
+  async function deleteClosed(c) {
+    sessionError.textContent = '';
+    if (!window.confirm('彻底删除「' + (c.name || c.cwd) + '」的记录？之后无法再从这里恢复。')) return;
+    try {
+      await api('/api/closed/' + encodeURIComponent(c.id), { method: 'DELETE' });
+      await refreshSessions();
+    } catch (err) {
+      if (!handleAuthError(err)) sessionError.textContent = err.message;
+    }
   }
 
   function renderOverviewObserved() {
@@ -851,7 +919,10 @@
 
   async function closeSession(s) {
     sessionError.textContent = '';
-    if (!window.confirm('关闭会话 “' + s.name + '”？其中的 tmux 会话会被终止。')) return;
+    const recover = s.adopted || !s.claudeSessionId
+      ? '它会进入「最近关闭」，7 天内只能以「新对话」恢复。'
+      : '它会进入「最近关闭」，7 天内可以用 --resume 恢复对话。';
+    if (!window.confirm('关闭会话 “' + s.name + '”？\n\ntmux 会被终止。' + recover)) return;
     try {
       await api('/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE' });
       if (s.id === currentId) showOverview();
@@ -888,12 +959,14 @@
 
   async function refreshSessions() {
     try {
-      const [list, observedList] = await Promise.all([
+      const [list, observedList, closedList] = await Promise.all([
         api('/api/sessions'),
-        api('/api/observed')
+        api('/api/observed'),
+        api('/api/closed')
       ]);
       sessions = list || [];
       observed = observedList || [];
+      closed = closedList || [];
       updateCwdOptions();
       renderSidebar();
       renderOverview();

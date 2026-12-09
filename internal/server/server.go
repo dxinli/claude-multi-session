@@ -90,6 +90,9 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleRenameSession)))
 	s.mux.Handle("POST /api/sessions/{id}/restart", s.auth(http.HandlerFunc(s.handleRestartSession)))
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
+	s.mux.Handle("GET /api/closed", s.auth(http.HandlerFunc(s.handleListClosed)))
+	s.mux.Handle("POST /api/closed/{id}/reopen", s.auth(http.HandlerFunc(s.handleReopenClosed)))
+	s.mux.Handle("DELETE /api/closed/{id}", s.auth(http.HandlerFunc(s.handleDeleteClosed)))
 	s.mux.Handle("GET /api/sessions/{id}/timeline", s.auth(http.HandlerFunc(s.handleTimeline)))
 	s.mux.Handle("GET /api/sessions/{id}/git", s.auth(http.HandlerFunc(s.handleGitStatus)))
 	s.mux.Handle("GET /api/sessions/{id}/git/diff", s.auth(http.HandlerFunc(s.handleGitDiff)))
@@ -227,6 +230,32 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, sess.Info())
+}
+
+// handleListClosed returns the Sessions the user explicitly closed within the
+// retention window, newest first. Closing kills tmux; the record is enough to
+// resume the conversation or start a new one.
+func (s *Server) handleListClosed(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.Closed())
+}
+
+// handleReopenClosed creates a new Managed Session from a closed record.
+func (s *Server) handleReopenClosed(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.mgr.ReopenClosed(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, sess.Info())
+}
+
+// handleDeleteClosed forgets a closed record.
+func (s *Server) handleDeleteClosed(w http.ResponseWriter, r *http.Request) {
+	if err := s.mgr.DeleteClosed(r.PathValue("id")); err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type renameSessionRequest struct {
@@ -699,7 +728,7 @@ func (s *Server) claudePath() (string, error) {
 // conflict (409), and every other manager error is a client mistake (400).
 func writeManagerError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, session.ErrNotFound):
+	case errors.Is(err, session.ErrNotFound), errors.Is(err, session.ErrClosedNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, session.ErrNotExited):
 		writeError(w, http.StatusConflict, err.Error())
