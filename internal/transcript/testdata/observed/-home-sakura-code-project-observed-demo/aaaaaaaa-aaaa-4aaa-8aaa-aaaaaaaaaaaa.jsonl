@@ -1,0 +1,4 @@
+{"type":"mode","mode":"normal","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}
+{"type":"user","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","cwd":"/home/sakura/code/project/observed-demo","uuid":"u1","parentUuid":null,"timestamp":"2026-12-08T00:00:00Z","message":{"role":"user","content":"外部会话"}}
+{"type":"assistant","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","cwd":"/home/sakura/code/project/observed-demo","uuid":"u2","parentUuid":"u1","timestamp":"2026-12-08T00:00:01Z","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"外部回答"}]}}
+{"type":"ai-title","aiTitle":"静态观察会话","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}

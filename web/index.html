@@ -102,6 +102,7 @@
           <span id="badge" class="badge hidden"></span>
         </div>
         <div class="topbar-actions">
+          <button id="btn-resume" class="primary resume-btn hidden" title="以 --resume 继续为托管会话">以 resume 继续</button>
           <button id="btn-terminal" class="icon terminal-toggle hidden" title="终端" aria-label="打开终端" aria-pressed="false">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -213,6 +214,13 @@
             </header>
             <div id="overview-recent" class="overview-cards"></div>
           </section>
+          <section class="overview-group">
+            <header class="group-head">
+              <h3>观察会话</h3>
+              <span id="overview-observed-count" class="group-count">0</span>
+            </header>
+            <div id="overview-observed" class="overview-cards"></div>
+          </section>
         </div>
       </section>
 
@@ -228,6 +236,7 @@
             <button id="timeline-more" type="button" class="ghost hidden">加载更早</button>
             <p id="timeline-status" class="timeline-status hidden"></p>
           </div>
+          <p id="observed-note" class="observed-note hidden">这是观察会话，只读。需要继续时点击「以 resume 继续」创建托管会话。</p>
           <div id="timeline-items" class="timeline-items"></div>
         </div>
 

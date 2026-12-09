@@ -85,6 +85,14 @@ type Manager struct {
 	// maintainStop is closed by Shutdown to stop the periodic prune.
 	maintainOnce sync.Once
 	maintainStop chan struct{}
+
+	// observed caches externally created Claude sessions under ProjectsDir.
+	// observedStop is closed by Shutdown; the start/stop Once guards keep a
+	// never-started watcher from being closed twice.
+	observed          *observedCache
+	observedStartOnce sync.Once
+	observedStopOnce  sync.Once
+	observedStop      chan struct{}
 }
 
 // NewManager creates the state directory and restores the persisted Session
@@ -126,12 +134,14 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 
 	m := &Manager{
-		opts:     opts,
-		sessions: make(map[string]*Session),
-		metaPath: filepath.Join(opts.StateDir, "sessions.json"),
-		closing:  make(map[string]bool),
+		opts:         opts,
+		sessions:     make(map[string]*Session),
+		metaPath:     filepath.Join(opts.StateDir, "sessions.json"),
+		closing:      make(map[string]bool),
+		observedStop: make(chan struct{}),
 	}
 	m.load()
+	m.initObserved()
 	return m, nil
 }
 
@@ -141,6 +151,22 @@ func NewManager(opts Options) (*Manager, error) {
 // name, as-is; if that name belongs to a Session that has not exited, a numeric
 // suffix is added. Names of exited Sessions are reusable.
 func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error) {
+	return m.create(ctx, name, cwd, newID(), false)
+}
+
+// CreateResumed creates a Managed Session that continues an existing Claude
+// conversation. The Claude Session ID is kept in metadata, so a later
+// restart-with-resume continues it and a new conversation still gets a fresh
+// one. Name uniqueness is exactly Create's rule.
+func (m *Manager) CreateResumed(ctx context.Context, name, cwd, claudeSessionID string) (*Session, error) {
+	if strings.TrimSpace(claudeSessionID) == "" {
+		return nil, errors.New("缺少 Claude Session ID")
+	}
+	return m.create(ctx, name, cwd, claudeSessionID, true)
+}
+
+// create is the shared implementation of Create and CreateResumed.
+func (m *Manager) create(ctx context.Context, name, cwd, claudeSessionID string, resume bool) (*Session, error) {
 	if strings.TrimSpace(cwd) == "" {
 		return nil, errors.New("必须指定工作目录")
 	}
@@ -170,6 +196,16 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// A Claude Session ID can back only one Managed Session: two tmux panes
+	// resuming the same transcript concurrently would corrupt its append log.
+	if resume {
+		for _, other := range m.sessions {
+			if other.Meta().ClaudeSessionID == claudeSessionID {
+				return nil, ErrObservedResumed
+			}
+		}
+	}
+
 	base := strings.TrimSpace(name)
 	if base == "" {
 		base = filepath.Base(abs)
@@ -186,13 +222,14 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 		Name:            UniqueName(base, taken),
 		Cwd:             abs,
 		Tool:            "claude",
-		ClaudeSessionID: newID(),
+		ClaudeSessionID: claudeSessionID,
 		CreatedAt:       now,
 		Cols:            m.opts.Cols,
 		Rows:            m.opts.Rows,
 	}
 	s := newSession(m, meta)
 	s.claudePath = claudePath
+	s.resume = resume
 	s.ring = NewRing(m.opts.RingSize)
 	m.ensureHookSettings(s)
 
@@ -497,6 +534,7 @@ func (m *Manager) Shutdown() {
 			close(m.maintainStop)
 		}
 	})
+	m.stopObserved()
 	m.mu.Lock()
 	sessions := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {

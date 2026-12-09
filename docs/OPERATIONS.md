@@ -85,10 +85,10 @@ claude update
 
 ## Timeline 与 Prompt Box
 
-- 打开页面先看到**总览**：未选会话时按 需要你 / 运行中 / 最近结束 分组。点任意会话进入 **Timeline**。
+- 打开页面先看到**总览**：未选会话时按 需要你 / 运行中 / 最近结束 / 观察会话 分组。点任意条目进入 **Timeline**。
 - Timeline 从 `~/.claude/projects` 下的 **Transcript** 读取（配置项 `projectsDir`）。消息与助手答案默认展开；**Tool Card** 默认折叠成一行，点开看命令/结果/diff/待办；thinking 折叠；错误、人工权限决定与计划默认展开。
 - 顶部出现「加载更早」时，点击用字节偏移继续向前翻页，滚动位置保持不变。未加载更早页时 Timeline 每 5 秒重读最新一页，已经展开的卡片不会自动收起；加载更早页后暂停自动刷新，重新选中会话恢复。
-- **Prompt Box** 固定在底部安全区之上：Enter 发送、Shift+Enter 换行。它把文本写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用；要看补全列表时打开终端输入。
+- **Prompt Box** 固定在底部安全区之上，只在托管会话显示：Enter 发送、Shift+Enter 换行。它把文本写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用；要看补全列表时打开终端输入。
 - 顶栏终端按钮打开 **Terminal pane**（默认收起，手机全屏）。终端内可搜索输出、使用屏幕按键栏；关闭终端不影响会话，Prompt Box 仍可用。
 - Transcript 暂时缺失或会话是收养会话（没有 **Claude Session ID**）时，Timeline 显示“暂无时间线”与原因，不是错误页。
 - 托管会话还会通过 hooks 推送实时事件：工具调用在 Transcript 写入前就出现在 Timeline，`Stop`/`SubagentStop` 后状态显示“完成”；侧栏/总览徽标与浏览器标题也会跟着更新。Transcript 每 5 秒的刷新仍是最终对账，重复项按 `tool_use_id` 与 prompt 文本去重。
@@ -134,6 +134,24 @@ claude update
 10. 触发权限后停止服务：挂起卡片被取消，hook 返回无决定后回落到原生弹窗；重启服务后页面不再显示该卡片。
 11. 在未信任目录重复第 2 步：不会出现卡片，权限货架说明卡片不可用，接受信任并重启会话后才恢复。
 
+## 观察会话
+
+管理器会扫描 `<projectsDir>`（默认 `~/.claude/projects`）下的主 Transcript，把不是自己创建的 Claude 会话列为 **Observed Session**。它们只读，没有 tmux 会话与 **Attach PTY**。手工验收：
+
+1. 在管理器之外，用普通终端进入一个项目目录运行 `claude`，产生至少一个回合的对话；先不要退出。
+2. 回到页面刷新（文件监听通常立即生效，轮询兜底最多 10 秒）。总览的「观察会话」与侧栏对应目录下出现该会话，带「只读」标记。
+3. 点开它：Timeline 显示观察会话的消息与 Tool Card；没有 Prompt Box、终端开关、重命名/重启/关闭，只保留「以 resume 继续」。
+4. 先在原终端退出 `claude`。点「以 resume 继续」，确认框说明会新建托管会话并警告原进程可能仍在运行；`active`（文件 mtime 在 2 分钟内）时追加更高风险提示。
+5. 确认后页面出现新的托管会话并自动选中，观察条目在下一次刷新时消失。在 Prompt Box 发一句话，确认 TUI 接着原对话；退出后「重启」仍能续上，「新对话」则换新的 **Claude Session ID**。
+6. 如果原进程没有退出就接管，两个进程可能同时写同一 Transcript；这是用户显式确认后的选择，管理器只警告、不阻止，也不向原进程发信号。
+
+刷新与阈值：
+
+- `fsnotify` 监听 `projectsDir` 与各项目目录；文件事件先合并 1 秒再扫描一次，漏事件时每 10 秒轮询兜底。未变更的 Transcript 复用缓存的 cwd/标题，只做 stat，不重读。Transcript 不是实时总线。
+- `active` 只看文件 mtime，阈值 2 分钟；它用于接管风险提示，不是进程存活检测。
+- **Working Directory** 来自事件体里的第一个 `cwd`；不要从编码后的目录名反推。缺失 cwd 的 Transcript 仍会列出，但接管返回 400。
+- 隔离实例各自有独立 `--socket` 与 `--state-dir`，但默认扫描同一个 `projectsDir`；需要互不看见观察会话时，给其中一个实例在 `config.json` 里配置不同的 `projectsDir`（例如 fixture 目录）。
+
 ## 验收真实 TUI
 
 自动化测试用桩程序代替 `claude`；真实 TUI 按下面步骤手工验收，验收结果记录在 `docs/acceptance.md`。本节只列步骤，不代表已经执行。
@@ -151,7 +169,7 @@ claude update
 
 窄屏（浏览器宽度 ≤ 720 px，例如手机竖屏）下手工验收：
 
-1. 打开页面先看到总览；三个分组单列排列，375 px 宽度下不应出现横向滚动条。
+1. 打开页面先看到总览；四个分组（含「观察会话」）单列排列，375 px 宽度下不应出现横向滚动条。
 2. 顶部 ☰ 打开侧栏抽屉（按目录分组），点遮罩或 ✕ 收起；选中会话后抽屉自动关闭。
 3. Timeline 单列显示；Tool Card 仍是一行摘要，展开后 diff 可横向滚动。Prompt Box 固定在底部并避开安全区，不会被键盘顶出屏幕。
 4. 顶栏终端按钮打开全屏终端，底部 **Key Bar** 发送 `Esc`、`Tab`、`⇧Tab`、`Enter`、方向键与 `Ctrl-C/D/L/R/U/A/E`。点一次 `Ctrl` 高亮，下一次字符输入以 Ctrl 组合发送并自动释放；锁定后按方向键只发送方向键。

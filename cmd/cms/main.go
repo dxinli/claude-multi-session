@@ -101,6 +101,7 @@ func run() error {
 		logger.Error("启动对账失败，会话列表可能不反映 tmux", "err", err)
 	}
 	mgr.StartMaintenance()
+	mgr.StartObserved()
 
 	webFS, err := fs.Sub(web.FS, ".")
 	if err != nil {

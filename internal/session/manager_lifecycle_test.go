@@ -62,6 +62,14 @@ func newTestManagerAt(t *testing.T, dir string) (*Manager, *stubLogger) {
 // test can make the pane exit on its own or capture what reached the pane.
 func newTestManagerPaneAt(t *testing.T, dir string, pane func(*Session) string) (*Manager, *stubLogger) {
 	t.Helper()
+	return newTestManagerWithProjects(t, dir, pane, "")
+}
+
+// newTestManagerWithProjects is newTestManagerPaneAt with the Observed Session
+// projects directory fixed at construction, the way the service configures it.
+// Callers create the directory themselves when the manager needs it to exist.
+func newTestManagerWithProjects(t *testing.T, dir string, pane func(*Session) string, projectsDir string) (*Manager, *stubLogger) {
+	t.Helper()
 	socket := fmt.Sprintf("cms_test_%d_%d", os.Getpid(), time.Now().UnixNano())
 	runner := &tmux.Runner{SocketName: socket}
 	t.Cleanup(func() {
@@ -73,6 +81,7 @@ func newTestManagerPaneAt(t *testing.T, dir string, pane func(*Session) string) 
 		StateDir:    filepath.Join(dir, "state"),
 		Logger:      logger,
 		PaneCommand: pane,
+		ProjectsDir: projectsDir,
 	})
 	if err != nil {
 		t.Fatal(err)

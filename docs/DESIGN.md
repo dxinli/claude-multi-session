@@ -36,6 +36,8 @@ Go 服务 ── tmux (-L cms) ── pane ── claude (TUI)
 
 **Timeline** 与终端是两条独立的数据路径（ADR-0005）：Timeline 的即时部分来自 hooks，历史与重连来自 **Transcript**；终端读 **Live Output**。托管会话的 Prompt Box 走一条最小的 HTTP 输入端点，写入同一个 **Attach PTY**。
 
+管理器还会发现 `~/.claude/projects` 下、不是它创建的外部 Transcript（**Observed Session**）。这类会话没有 tmux 会话与 **Attach PTY**，只能只读渲染 **Timeline**；需要继续时，用户显式执行“以 resume 继续”，管理器在观察到的 **Working Directory** 中新建一个 **Managed Session**，pane 以 `--resume <Claude Session ID>` 启动。接管动作不会向原 `claude` 进程发送任何信号。
+
 ## 2. 为什么是这个形态
 
 - **TUI** 是唯一拥有 **Interactive Command** 的界面（ADR 0002）。
@@ -53,13 +55,13 @@ internal/config            配置文件、token 生成、roots、projectsDir
 internal/tmux              socket "cms" 上的命令封装；不含策略
 internal/session           Manager、Session、环形缓冲、元数据、生命周期
 internal/hooks             per-session settings、hook 事件模型、workspace trust
-internal/transcript        定位/解析/分页 Transcript，生成 Timeline 视图模型
+internal/transcript        定位/解析/分页/discover Transcript，生成 Timeline 视图模型
 internal/claude            版本、更新、二进制路径解析
 internal/server            HTTP 处理器、鉴权、WebSocket、hook 端点与事件广播
 web/                       内嵌页面（index.html、app.js、style.css、vendor）
 ```
 
-`internal/tmux` 是薄适配层：执行命令、解析输出。`internal/session` 拥有策略与状态，并把 Timeline 请求转给 `internal/transcript`。`internal/transcript` 是纯读取/解析层：接受项目目录、Working Directory 与 **Claude Session ID**，不依赖 tmux 或 HTTP。`internal/hooks` 只负责 settings 形状、事件字段与 Claude 配置里的 trust 读取，不依赖 tmux。`internal/server` 拥有传输与鉴权。任何包都不导入 web 层。
+`internal/tmux` 是薄适配层：执行命令、解析输出。`internal/session` 拥有策略与状态，把 Timeline 请求转给 `internal/transcript`，并持有 Observed Session 的扫描缓存与文件监听。`internal/transcript` 是纯读取/解析层：接受项目目录、Working Directory 与 **Claude Session ID**，不依赖 tmux 或 HTTP；`Scan` 只做文件发现，不判断某个会话是否已被管理器接管。`internal/hooks` 只负责 settings 形状、事件字段与 Claude 配置里的 trust 读取，不依赖 tmux。`internal/server` 拥有传输与鉴权。任何包都不导入 web 层。
 
 ## 4. 会话生命周期
 
@@ -76,6 +78,7 @@ create ──> running ──(首次 Attach)──> attached ──(最后一个
 - `Session State` 在读取时推导：进程已死 → `exited`；否则订阅者 > 0 → `attached`；否则 `running`。
 - 退出时用 `capture-pane -p -e` 把最后画面写入环形缓冲区（若缓冲区内容不多），记录退出码，保留元数据。
 - 只有 `exited` 的 **Session** 可以重启；运行中返回 409。重启保留 Session ID、**Session Name**、**Working Directory** 与 **Terminal Size**，清空 **Replay** 与退出码，并先杀掉可能残留的旧 tmux 会话。默认 `--resume <Claude Session ID>` 接着原对话，“新对话”则换新的 **Claude Session ID**，从空对话开始。
+- **Observed Session** 不在上述生命周期里：它没有 tmux 会话和 **Attach PTY**，状态只由 Transcript 的 mtime 推导。接管时 `CreateResumed` 在观察到的 **Working Directory** 新建一个 **Managed Session**，保留原 **Claude Session ID** 并立即以 `--resume` 启动；名字唯一规则与 `Create` 相同。一个 **Claude Session ID** 只能由一个托管会话恢复，重复请求返回 409。
 - 定期清扫会删除超过 7 天的 `exited` **Session**；检测到退出时已杀掉 tmux 会话（dead pane），所以只剩元数据。
 
 ## 5. tmux 契约
@@ -206,6 +209,9 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用 |
 | GET | `/api/sessions/{id}/timeline?limit=&before=` | Timeline 视图模型；缺失 Transcript 仍 200；不存在 404 |
 | POST | `/api/sessions/{id}/input` | `{"data":"<base64>"}` → 204；写入 Attach PTY；超过 64 KiB 413 |
+| GET | `/api/observed` | Observed Session 列表；不包含已托管的 Claude Session ID |
+| GET | `/api/observed/{claudeSessionId}/timeline?limit=&before=` | 同一个 Timeline 视图模型；未知 ID 或 Transcript 已消失 404 |
+| POST | `/api/observed/{claudeSessionId}/resume` | `{"name?"}` → 新建托管 Session（201）；未知 ID 404，cwd 缺失/不可访问 400，重复接管 409 |
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
 | GET | `/api/claude` | `{"version","path","error?"}`；版本不可用时仍为 200，带 `error` |
 | POST | `/api/claude/update` | 执行 `claude update`：成功 `{"output","version"}`，失败 500 带 `output` 与 `error`，并发 409 |
@@ -260,6 +266,35 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 `POST /api/sessions/{id}/input` 是 Prompt Box 的输入通道，接受 base64 字节并写入 **Attach PTY**；解码后上限 64 KiB（与 WebSocket 输入帧一致），请求体上限 128 KiB。Session 未连接时返回 409。
 
+### Observed Session
+
+发现规则：
+
+- 扫描 `<projectsDir>/*/*.jsonl` 的顶层文件；`<sessionId>/subagents/agent-*.jsonl` 与 `agent-*` 文件都是子代理，不作为 Observed Session。
+- **Claude Session ID** 取文件名；同一个 ID 出现在多个项目目录（worktree/`/cd` 移动过）时，选 mtime 最新的文件。
+- **Working Directory** 从事件体读取第一个 `cwd`（首行通常是 `mode`，没有 cwd），绝不从编码后的目录名反推；缺失 cwd 的 Transcript 仍然列出，但 resume 会拒绝。worktree/relocated 会话以事件里的 cwd 为准，不假设目录名等于 cwd。
+- 显示名取文件尾部 64 KiB 内最新的 `ai-title`（回退 `agent-name`），slug 为项目目录名；两者都只是展示信息。
+- `active` 在读取时推导：文件 mtime 在 `ObservedActiveWindow`（2 分钟）内即为 `true`。它只是接管风险提示，不代表进程一定还在运行。
+
+`GET /api/observed` 返回：
+
+```json
+{
+  "claudeSessionId": "…",
+  "cwd": "/path/to/project",
+  "name": "会话标题",
+  "slug": "-path-to-project",
+  "updatedAt": "2026-12-09T10:00:00Z",
+  "active": true,
+  "size": 123456
+}
+```
+
+- 已由管理器托管的 Claude Session ID 从列表中排除。因此接管成功后，新托管会话会出现在 `/api/sessions`，对应观察条目在下一次刷新时消失。
+- 刷新由 `fsnotify` 监听 `<projectsDir>` 与各项目目录驱动；文件事件先合并（1 秒 debounce）后只扫描一次，另有 10 秒轮询兜底。每份 Transcript 按绝对路径 + mtime + size 缓存 `Cwd`/`Name`，未变更文件只 stat，不重读文件头（首个 cwd）与尾部（标题），也不把 Transcript 当实时总线。
+- `/api/observed/{claudeSessionId}/timeline` 复用托管 Timeline 的视图模型与分页游标；但未知 ID 或文件已消失返回 404，不降级为空页。
+- `/api/observed/{claudeSessionId}/resume` 做三件事：校验 ID 与 cwd 存在、确认 Transcript 仍在、调用 `CreateResumed` 创建托管会话。它不停止原进程；原进程可能仍在写入同一 Transcript，界面在确认框中明确警告。
+
 ## 9. 配置与状态
 
 配置文件：`~/.config/claude-multi-session/config.json`，权限 0600。
@@ -287,17 +322,18 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 一个页面，普通 JS，无构建。默认是 **总览**；选中 **Session** 后进入 **Timeline**，终端降为可收起的 **Terminal pane**。两者共用侧栏与顶栏。
 
-- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** 分组展示 **Session** 卡片。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”。卡片显示状态点、名字、状态、**Working Directory**、最后输出时间，并提供重启/新对话/重命名/关闭。手机单列。
-- **侧栏**：**Session** 按 **Working Directory** 分组，组头显示目录名与数量，悬停看完整路径；每行只保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与顶栏会话菜单里，保持行宽。手机收进带遮罩的抽屉。
+- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** / **观察会话** 分组展示卡片。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”；**Observed Session** 单独一组，标记“只读”。卡片显示状态点、名字、状态、**Working Directory**、最后输出/更新时间，托管卡片提供重启/新对话/重命名/关闭，观察卡片只提供“以 resume 继续”。手机单列。
+- **侧栏**：**Session** 与 **Observed Session** 按 **Working Directory** 分组，同组内托管会话在前、观察会话在后；观察行有“只读”标记且没有重命名/关闭动作。组头显示目录名与数量，悬停看完整路径；托管行只保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与顶栏会话菜单里，保持行宽。手机收进带遮罩的抽屉。
 - **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、权限结果与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
+- **Observed Session 视图**：只读 Timeline，不连接 Attach WebSocket，隐藏 Prompt Box、终端开关、权限货架以及重命名/重启/新对话/关闭。顶栏只保留“以 resume 继续”。确认框说明这会新建托管会话、不会接管原进程，并警告原 `claude` 进程可能仍在运行；`active` 时追加“最近仍有写入，风险更高”。接管成功后自动选中返回的新托管会话，观察条目在下一次刷新时消失。
 - **实时增量**：登录后建立全局 `/api/events` 连接；`PreToolUse` 立即插入/更新 running Tool Card，`PostToolUse`/`PostToolUseFailure` 更新 status/result，`UserPromptSubmit` 镜像 prompt，`SessionEnd` 插入结束 notice。`permission` 帧插入权限卡片并把 **Activity** 置为 `needs_you`，`permission_resolved` 帧移除卡片并更新 **Activity**。5 秒 Timeline 轮询仍是 **Transcript** 对账来源；渲染时按 `tool_use_id` 与 prompt 文本去重，避免同一项出现两次。
-- **权限卡片**：选中会话时 Timeline 上方出现权限货架；它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后自动打开 **Terminal pane**，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。
+- **权限卡片**：选中会话时 Timeline 上方出现权限货架；它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后自动打开 **Terminal pane**，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。Observed Session 没有 hooks，不显示该货架。
 - **状态提示**：**Activity** 驱动侧栏/卡片徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。权限货架在 workspace 未信任时提示“权限卡片与 hooks 实时事件暂不可用，请打开终端接受信任并处理权限弹窗”；尚未收到首个 hook 事件时 Timeline 顶部提示重启后生效。
 - **分页**：进入会话先取最新 100 条；有更早内容时顶部显示“加载更早”，用响应里的 `before` 字节偏移继续取，插入时保持滚动位置。
-- **Prompt Box**：固定在 Timeline 底部安全区之上。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
+- **Prompt Box**：固定在 Timeline 底部安全区之上，只在托管会话显示。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
 - **Terminal pane**：默认收起；顶栏终端按钮展开（手机全屏覆盖）。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。
 - 新建会话：侧栏「＋ 新建会话」展开表单，**Working Directory** 从 `GET /api/roots` 的候选生成快捷芯片，另有 datalist 候选与已用 cwd，直接输入绝对路径也可。
-- 顶栏：会话名、**Working Directory**、状态；返回总览、终端开关、会话菜单（重命名/重启/新对话/关闭）、齿轮菜单（外观；更新；关于：claude 版本）。连接状态在侧栏底部。
+- 顶栏：会话名、**Working Directory**、状态；返回总览、终端开关、会话菜单（重命名/重启/新对话/关闭）、齿轮菜单（外观；更新；关于：claude 版本）。观察会话的顶栏用“Observed · 只读”徽标并只显示“以 resume 继续”。连接状态在侧栏底部。
 - 外观设置：主题（深/浅）、终端字体族（系统/JetBrains/Cascadia/Noto）、终端字号 12–28、光标闪烁。设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
 - 手机：Timeline 单列；Prompt Box 固定在底部并避开安全区；抽屉可切换会话。终端底部 **Key Bar** 发送 Escape、Tab、Shift+Tab、Enter、四个方向键以及 Ctrl-C/D/L/R/U/A/E；`Ctrl` 可锁定一次。
 - **Replay** 与重连：Timeline 不依赖终端；打开终端时才创建 xterm.js。收到 `scrollback` 时重置并写入，收到 `output` 时缓冲写入。终端连接断开后以指数退避重连（1、2、4……上限 30 秒），成功后走回放路径；返回总览主动断开。
@@ -354,6 +390,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 - 测试启动真实服务，使用测试 socket 上的真实 tmux，并用桩程序代替 `claude`；通过页面使用的同一 API 驱动新建、列表、Attach、Replay、输入、调整尺寸、退出与重启。桩程序只经 `PaneCommand` 注入，生产路径始终是真实 `claude`。
 - Timeline 的 HTTP 测试用 fixture Transcript 覆盖：正常消息/工具/权限、半截行、缺失文件、坏游标、分页与 Prompt Box 输入；真实 `claude` 不启动。
+- Observed Session 的测试覆盖 `Scan` 的 fixture（编码目录名、缺失 cwd、跨目录重复 ID 取最新、子代理排除）、托管 ID 排除、active 阈值、监听/轮询在不挂起的前提下发现新文件、per-file 元数据缓存的复用与失效，以及 `/api/observed` 的鉴权、列表、Timeline 404 与 resume 接管。resume 测试用桩 claude 记录 argv，断言 pane 实际收到 `--resume <Claude Session ID>`。
 - `internal/transcript` 的纯单元测试用 fixture 覆盖：项目目录编码（含非 BMP 字符）、正常解析、并行工具结果配对、回滚分支、`isMeta`/`isSidechain` 噪声、缺失 Transcript、超大结果/diff 截断、按字节偏移分页。
 - 其他纯单元测试：Session 命名与后缀规则、**Replay** 在转义序列边界处的裁剪、pane 命令的 shell 引号与参数形状（用 `sh -c` 实跑，假 claude 打印 argv；不启动真实 claude）。
 - hooks 测试：settings 文件模式/URL/事件列表/超时（含 PermissionRequest 的 600 秒与 `statusMessage`）、pane 命令含 `--settings` 且不含 `--bare`/`--safe-mode`、token 不进 argv；hook 端点的 loopback 拒绝、错误 token、未知会话、非法 JSON、超大 body；事件广播与 `session` 过滤；**Activity** 迁移（含 late PreToolUse 不降级卡片/不撤销 done、未知事件不改状态）；liveItems 上限；`MergeLive` 的 tool_use_id 与 prompt 去重。fixture payload 在 `internal/hooks/testdata/`。
@@ -377,6 +414,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - “需要你”由 **Activity** 的 `needs_you` 驱动，PermissionRequest 在卡片挂起时设置它；非零退出码保留为 fallback。
 - 权限等待目前总是 fail-open（超时/不可达回落原生弹窗）。per-session 严格模式（无网页确认就拒绝）尚未实现，留给后续 ticket；本期也不做“允许并记住规则”。
 - **Activity** 与 hook 实时项（`liveItems`）不持久化：服务重启后清空，由下一次 hook 事件重建，历史仍以 **Transcript** 为准。
+- Observed Session 的 `active` 目前只看文件 mtime 与 2 分钟阈值；它用于接管风险提示，不是进程存活检测。真实使用中若误报/漏报明显，再考虑结合最后事件时间或其他信号。
 
 ## 18. 页面外观模型
 
