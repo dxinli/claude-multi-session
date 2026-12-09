@@ -322,8 +322,8 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 
 一个页面，普通 JS，无构建。工作区外壳参考 `claude-code-ui`（MIT，Copyright (c) 2026 Cuong Huu Nguyen）的布局与设计 token，按其结构重新实现：顶部会话标签、左侧项目/会话栏、中间聊天卡片、右侧 Changes/Files/Graph、底部 Terminal dock。默认是 **总览**（Focus）；选中 **Session** 后进入工作区。
 
-- **工作区外壳**：标题栏 40px，会话标签（项目字母头像 + 名字 + 关闭）、`+`、主题/右栏/终端/设置图标；左侧栏 288px；聊天卡片与右栏之间 8px 间距，右栏默认 500px；终端的 dock 高 280px，横跨聊天与右栏。窄屏（<1024px）隐藏右栏，侧栏变抽屉，终端变全屏；手机保留 Key Bar。
-- **右栏（本期的静态 UI）**：`changes` / `files` / `graph` 三个标签只渲染示例数据，不接文件、git 或 graph API；`files` 的文件树与编辑器、`changes` 的 diff 与提交框、`graph` 的提交图都是静态占位。终端与聊天仍然是真实功能。后续接入这些面板时再加对应的服务器端点。
+- **工作区外壳**：标题栏 40px，会话标签（项目字母头像 + 名字 + 关闭）、`+`、主题/右栏/终端图标；左侧栏 288px；聊天卡片与右栏之间是 10px 的可拖拽分隔条（右栏宽度 320px 起，保存在本浏览器）；终端 dock 默认高 280px，顶部 9px 分隔条可拖拽（140px–72vh）。窄屏（<1024px）隐藏右栏，侧栏变抽屉，终端变全屏；手机保留 Key Bar。
+- **右栏（只读真实数据）**：`changes` / `files` / `graph` 都接后端，不再有示例数据。`changes` 读 `GET /api/sessions/{id}/git` 与 `/git/diff?path=`，显示分支、工作区 +/- 与逐文件 diff；`files` 读 `/files` 与 `/file?path=`，树中带状态字母，文件内容只读展示；`graph` 读 `/git/log?limit=`，用提交的 parents 在客户端计算 lane，显示 HEAD/本地/远端/tag refs、merge 曲线与“加载更多”。面板不提供提交/回滚/推送，因此不放这些按钮；工作目录不是 Git 仓库时显示原因而不是空表。
 
 - **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** / **观察会话** 分组展示卡片。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”；**Observed Session** 单独一组，标记“只读”。卡片显示状态点、名字、状态、**Working Directory**、最后输出/更新时间，托管卡片提供重启/新对话/重命名/关闭，观察卡片只提供“以 resume 继续”。手机单列。
 - **侧栏**：connected 状态、Focus（总览）、Projects 分组与搜索框。**Session** 与 **Observed Session** 按 **Working Directory** 分组，组头带项目字母头像、目录名与数量；同组内托管会话在前、观察会话在后。观察行有“只读”标记且没有重命名/关闭动作；托管行保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与聊天头部的会话菜单里。手机收进带遮罩的抽屉。
@@ -333,11 +333,12 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - **权限卡片**：选中会话时 Timeline 上方出现权限货架；它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后自动打开 **Terminal pane**，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。Observed Session 没有 hooks，不显示该货架。
 - **状态提示**：**Activity** 驱动侧栏/卡片徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。权限货架在 workspace 未信任时提示“权限卡片与 hooks 实时事件暂不可用，请打开终端接受信任并处理权限弹窗”；尚未收到首个 hook 事件时 Timeline 顶部提示重启后生效。
 - **分页**：进入会话先取最新 100 条；有更早内容时顶部显示“加载更早”，用响应里的 `before` 字节偏移继续取，插入时保持滚动位置。
-- **Composer**：聊天卡片底部，只在托管会话显示；上方是静态格式工具栏，下方是 `+`、Ask/模型芯片与上下文百分比（均为静态展示），右侧发送按钮可用。Enter 发送、Shift+Enter 换行；内容经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。发送后短暂轮询 Transcript 刷新 Timeline。
-- **Terminal dock**：默认收起；标题栏的终端按钮展开（手机全屏覆盖）。dock 带 `terminal` 标签、`Terminal 1` 标签、搜索与折叠/关闭；`Terminal 2` 与 `+` 是静态占位。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连，重新选中会话或重启时恢复。
+- **Composer**：聊天卡片底部，只在托管会话显示。格式工具写入 Markdown（粗体/斜体/行内代码/链接/列表）；Ask 芯片显示 Transcript 报告的最新 `permissionMode`，点击向 **Attach PTY** 发送 Shift+Tab（和 TUI 相同）；模型芯片显示最近一次助手消息的模型，点击发送 `/model` 打开终端选择器；上下文芯片显示最近一次请求的输入 token（input + cache），点击发送 `/context`。输入 `/` 时弹出斜杠命令补全（内置命令 + 项目/用户 `.claude/commands` + `.claude/skills`），上下键选择、Enter/Tab 填入；命令仍经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 保持 TUI 行为。Enter 发送、Shift+Enter 换行；发送后短暂轮询 Transcript 与 Git 状态。
+- **Timeline 空态**：会话还没有写入 Transcript（claude 进程已启动但尚无第一条消息）时返回 `pending: true` 与友好文案，页面显示“还没有消息”并继续 5 秒轮询；不再把内部的“找不到 Transcript”当成错误。
+- **Terminal dock**：默认收起；标题栏的终端按钮展开（手机全屏覆盖）。dock 带 `terminal` 标签、`Terminal 1` 标签、搜索与关闭；本期只有一个 Attach PTY，不再显示不可用的 `Terminal 2`/`+`。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连，重新选中会话或重启时恢复。
 - 新建会话：侧栏「＋ 新建会话」或标题栏 `+` 展开表单，**Working Directory** 从 `GET /api/roots` 的候选生成快捷芯片，另有 datalist 候选与已用 cwd，直接输入绝对路径也可。
-- **标题栏**：左侧会话标签（每页一个托管会话，可切换到已打开的观察会话）与 `+`；右侧主题切换、右栏开关、终端开关、齿轮菜单（外观；更新；关于：claude 版本）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态、返回总览与会话菜单。连接状态在侧栏顶部。
-- 外观设置：主题（深/浅）、终端字体族（系统/JetBrains/Cascadia/Noto）、终端字号 12–28、光标闪烁。设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
+- **标题栏**：左侧会话标签（每页一个托管会话，可切换到已打开的观察会话）与 `+`；右侧主题切换、右栏开关、终端开关（设置入口已归并到侧栏，不再有齿轮菜单）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态、返回总览与会话菜单。连接状态在侧栏顶部。
+- **设置**：侧栏底部 Settings 打开一个弹层，包含外观（主题、终端字体族、字号 12–28、光标闪烁）、claude 版本与“更新 claude”按钮及其输出。外观设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
 - 手机：Timeline 单列；Prompt Box 固定在底部并避开安全区；抽屉可切换会话。终端底部 **Key Bar** 发送 Escape、Tab、Shift+Tab、Enter、四个方向键以及 Ctrl-C/D/L/R/U/A/E；`Ctrl` 可锁定一次。
 - **Replay** 与重连：Timeline 不依赖终端；打开终端时才创建 xterm.js。收到 `scrollback` 时重置并写入，收到 `output` 时缓冲写入。终端连接断开后以指数退避重连（1、2、4……上限 30 秒），成功后走回放路径；返回总览主动断开。
 

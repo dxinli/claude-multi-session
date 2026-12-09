@@ -73,25 +73,32 @@ claude update
 
 ### 在页面里查看版本与更新
 
-- 侧栏底部与齿轮菜单「关于」显示 `claude v<version>`，来自 `claude --version`，与终端里运行的结果一致；悬停可看使用的可执行文件。显示“claude 版本未知”时，悬停查看原因（例如路径不可执行）。
-- 点齿轮菜单里的“更新”执行 `claude update`，按钮在服务端返回前显示“更新中…”并禁用。结束后终端上方展开结果面板：标题、状态和 CLI 的原始输出。失败时同样展开，显示错误与 CLI 已打印的内容。
-- 更新成功后，侧栏底部与「关于」的版本变为新版本。**运行中的 Session 不会自动换成新版本**：它只在重启（或新建）后才使用新版本，面板里会提示受影响的会话数。
+- 侧栏底部 Settings 打开的弹层显示 `claude v<version>`，来自 `claude --version`，与终端里运行的结果一致；悬停可看使用的可执行文件。显示“claude 版本未知”时，悬停查看原因（例如路径不可执行）。
+- 点设置里的“更新 claude”执行 `claude update`，按钮在服务端返回前显示“更新中…”并禁用。结束后同一弹层显示状态和 CLI 的原始输出。失败时同样显示错误与 CLI 已打印的内容。
+- 更新成功后，侧栏底部与设置的版本变为新版本。**运行中的 Session 不会自动换成新版本**：它只在重启（或新建）后才使用新版本，状态里会提示受影响的会话数。
 - 更新以服务用户身份执行，最长 5 分钟；同一时间只允许一个更新，另一个请求得到“已有更新正在进行”。
 
 | 方法 | 路径 | 结果 |
 | --- | --- | --- |
 | GET | `/api/claude` | `{"version","path"}`；版本不可用时仍为 200，带 `error` 字段 |
 | POST | `/api/claude/update` | 成功：`{"output","version"}`；失败：500，带 `output` 与 `error`；并发：409 |
+| GET | `/api/sessions/{id}/git` | 分支、ahead/behind、工作区逐文件状态与 +/-；非仓库返回 `available:false` + `reason` |
+| GET | `/api/sessions/{id}/git/diff?path=` | 单文件统一 diff；不存在路径 400，非仓库返回 `available:false` |
+| GET | `/api/sessions/{id}/git/log?limit=` | `--all --topo-order` 提交页（hash、parents、refs、作者、时间）；limit 上限 500 |
+| GET | `/api/sessions/{id}/files` | Git 跟踪 + 未忽略未跟踪文件列表；超过 5000 条标记 `truncated` |
+| GET | `/api/sessions/{id}/file?path=` | 工作区文件内容；二进制/超过 512 KiB 只返回元数据；路径逃逸 400 |
+| GET | `/api/sessions/{id}/commands` | 斜杠命令补全：内置 + 项目/用户 `.claude/commands` + `.claude/skills` |
 
 ## Timeline、Composer 与右栏
 
 - 打开页面先看到**总览**：未选会话时按 需要你 / 运行中 / 最近结束 / 观察会话 分组。点任意条目或顶部会话标签进入工作区。
-- 工作区：顶部会话标签，左侧项目/会话栏（Focus、搜索），中间聊天卡片，右侧 `changes` / `files` / `graph`，底部终端 dock。右栏与终端可以从标题栏图标收起/展开。
+- 工作区：顶部会话标签，左侧项目/会话栏（Focus、搜索），中间聊天卡片，右侧 `changes` / `files` / `graph`，底部终端 dock。右栏与终端可以从标题栏图标收起/展开；聊天卡片与右栏之间、终端 dock 顶部的分隔条可拖拽调整尺寸（双击恢复默认），尺寸保存在本浏览器 `localStorage`。
 - Timeline 从 `~/.claude/projects` 下的 **Transcript** 读取（配置项 `projectsDir`）。消息与助手答案默认展开；**Tool Card** 默认折叠成一行，点开看命令/结果/diff/待办；thinking 折叠；错误、人工权限决定与计划默认展开。
 - 顶部出现「加载更早」时，点击用字节偏移继续向前翻页，滚动位置保持不变。未加载更早页时 Timeline 每 5 秒重读最新一页，已经展开的卡片不会自动收起；加载更早页后暂停自动刷新，重新选中会话恢复。
-- **Composer** 固定在聊天卡片底部，只在托管会话显示：Enter 发送、Shift+Enter 换行。工具栏与 Ask/模型芯片是静态展示；文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用；要看补全列表时打开终端输入。
-- 标题栏终端按钮打开底部 **Terminal dock**（默认收起，手机全屏）。dock 内可搜索输出、使用屏幕按键栏；`Terminal 2` 与 `+` 是静态占位。关闭终端不影响会话，Composer 仍可用。
-- 右侧 `changes` / `files` / `graph` 是本期的静态 UI：文件树、编辑器、diff 与提交图都是示例数据，不读取真实文件或 git。工作区布局参考 `claude-code-ui`（MIT）。
+- **Composer** 固定在聊天卡片底部，只在托管会话显示：Enter 发送、Shift+Enter 换行。格式工具写入 Markdown；Ask 芯片显示最新权限模式，点击等同终端 Shift+Tab；模型芯片显示最近使用的模型，点击打开终端模型选择器；上下文芯片显示最近一次请求的输入 token，点击打开 `/context`。输入 `/` 时出现命令补全（内置 + 项目/用户命令），上下键选择、Enter/Tab 填入。文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。
+- 标题栏终端按钮打开底部 **Terminal dock**（默认收起，手机全屏）。dock 内可搜索输出、使用屏幕按键栏。关闭终端不影响会话，Composer 仍可用。
+- 右侧 `changes` / `files` / `graph` 读取该会话真实的 Working Directory：`changes` 显示分支与工作区逐文件 diff，页脚同步分支与 +/-；`files` 显示 Git 跟踪与未忽略的未跟踪文件，内容只读；`graph` 显示所有 refs 的提交图（含 merge lane）与“加载更多”。面板只读，没有提交/回滚/推送按钮；不是 Git 仓库时显示原因。工作区布局参考 `claude-code-ui`（MIT）。
+- 会话刚启动、还没有第一条消息时，Timeline 显示“这个会话还没有消息”，并会继续刷新；不是错误页。
 - Transcript 暂时缺失或会话是收养会话（没有 **Claude Session ID**）时，Timeline 显示“暂无时间线”与原因，不是错误页。
 - 托管会话还会通过 hooks 推送实时事件：工具调用在 Transcript 写入前就出现在 Timeline，`Stop`/`SubagentStop` 后状态显示“完成”；侧栏/总览徽标与浏览器标题也会跟着更新。Transcript 每 5 秒的刷新仍是最终对账，重复项按 `tool_use_id` 与 prompt 文本去重。
 - 需要审批时，Timeline 上方出现**权限卡片**：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。
@@ -177,7 +184,7 @@ claude update
 2. 顶部 ☰ 打开侧栏抽屉（按目录分组），点遮罩或 ✕ 收起；选中会话后抽屉自动关闭。
 3. 会话标签横向滚动；右侧 `changes` / `files` / `graph` 隐藏；Timeline 单列显示，Tool Card 仍是一行摘要。Composer 固定在聊天卡片底部并避开安全区，不会被键盘顶出屏幕。
 4. 标题栏终端按钮打开全屏终端，底部 **Key Bar** 发送 `Esc`、`Tab`、`⇧Tab`、`Enter`、方向键与 `Ctrl-C/D/L/R/U/A/E`。点一次 `Ctrl` 高亮，下一次字符输入以 Ctrl 组合发送并自动释放；锁定后按方向键只发送方向键。
-5. 点顶栏齿轮，点「外观」打开设置：切换深/浅主题、终端字体族、字号（12–28）、光标闪烁。刷新页面后设置仍在（保存在本浏览器 `localStorage`）。
+5. 点侧栏底部 Settings 打开设置：切换深/浅主题、终端字体族、字号（12–28）、光标闪烁；还能看到 claude 版本并使用“更新 claude”。刷新页面后设置仍在（保存在本浏览器 `localStorage`）。
 6. 字号只改变本浏览器的终端绘制与换行，不改变会话的 **Terminal Size**；另一台设备看到的网格不变。
 
 ## 管理会话
