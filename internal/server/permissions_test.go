@@ -553,6 +553,51 @@ func TestPermissionShutdownFailsOpen(t *testing.T) {
 	}
 }
 
+// TestPermissionHookAskUserQuestionFailsOpen checks the interactive-tool
+// exception: AskUserQuestion collects its answer through the TUI's own prompt,
+// so a web allow/deny card would only hide the question behind a redundant
+// approval and hold the TUI for the full 600-second timeout. The hook must
+// answer "no decision" at once and leave no card behind.
+func TestPermissionHookAskUserQuestionFailsOpen(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	env.srv.permissionTimeout = 5 * time.Second
+	id := sess.Meta().ID
+
+	payload := permissionPayload(sess)
+	payload["tool_name"] = "AskUserQuestion"
+	payload["tool_input"] = map[string]any{"questions": []map[string]any{{
+		"question": "审查的固定基点用哪个？",
+		"header":   "固定基点",
+		"options":  []map[string]any{{"label": "0b637fd", "description": "整个 spec"}},
+	}}}
+	delete(payload, "permission_suggestions")
+
+	ch := postHookAsync(t, env, hookPath(sess), hookBody(t, payload))
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			t.Fatalf("hook request failed: %v", res.err)
+		}
+		if res.status != http.StatusOK || strings.TrimSpace(res.body) != "{}" {
+			t.Fatalf("AskUserQuestion response = %d %q, want 200 {}", res.status, res.body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("AskUserQuestion hook waited instead of failing open")
+	}
+
+	if cards := listPermissions(t, env, id); len(cards) != 0 {
+		t.Fatalf("pending cards = %+v, want none", cards)
+	}
+	// The event still proves hooks are active; only the card is skipped.
+	_, data := env.req(t, http.MethodGet, "/api/sessions", "")
+	for _, info := range decodeList(t, data) {
+		if info.ID == id && !info.HooksActive {
+			t.Fatal("AskUserQuestion hook did not mark hooks active")
+		}
+	}
+}
+
 // TestPermissionRequestCancellationFailsOpen drives the handler in-process with
 // a cancelable request context: cancelling while the card waits must fail the
 // hook open and remove the card, not leave the registry holding a ghost.

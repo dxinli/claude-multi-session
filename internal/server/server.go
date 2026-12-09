@@ -362,6 +362,15 @@ func (s *Server) handlePermissionRequest(w http.ResponseWriter, r *http.Request,
 	// the card is what drives 需要你.
 	sess.MarkHooksActive()
 
+	// AskUserQuestion is answered by choosing an option in the TUI's own prompt;
+	// the hook can only allow or deny the tool. A card would hide the question
+	// behind a redundant approval and hold the TUI until the 600-second timeout.
+	// Answer "no decision" at once so the TUI shows the prompt.
+	if ev.ToolName == "AskUserQuestion" {
+		writeJSON(w, http.StatusOK, struct{}{})
+		return
+	}
+
 	pending := s.permissions.add(cardFromEvent(meta.ID, ev), s.permissionTimeout)
 	sess.SetActivity(session.ActivityNeedsYou)
 	s.broadcastPermission(meta.ID, pending.card, session.ActivityNeedsYou)
