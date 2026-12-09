@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,16 +18,27 @@ import (
 
 // stubLogger records log calls so a test can notice error paths.
 type stubLogger struct {
+	mu     sync.Mutex
 	infos  int
 	errors []string
 }
 
-func (l *stubLogger) Info(string, ...any) { l.infos++ }
+func (l *stubLogger) Info(string, ...any) {
+	l.mu.Lock()
+	l.infos++
+	l.mu.Unlock()
+}
 
-func (l *stubLogger) Error(msg string, _ ...any) { l.errors = append(l.errors, msg) }
+func (l *stubLogger) Error(msg string, _ ...any) {
+	l.mu.Lock()
+	l.errors = append(l.errors, msg)
+	l.mu.Unlock()
+}
 
 func (l *stubLogger) noErrors(t *testing.T) {
 	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if len(l.errors) > 0 {
 		t.Fatalf("logger reported errors: %v", l.errors)
 	}

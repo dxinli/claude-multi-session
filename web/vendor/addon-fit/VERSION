@@ -1,0 +1,5 @@
+@xterm/addon-fit 0.10.0
+source: https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10.0/
+license: MIT
+note: 0.10.0 ships the same addon-fit.js as 0.9.0.
+sha256: bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089  addon-fit.js

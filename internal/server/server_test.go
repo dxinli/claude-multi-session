@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/dxinli/claude-multi-session/internal/session"
 	"github.com/dxinli/claude-multi-session/internal/shell"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
+	"github.com/dxinli/claude-multi-session/internal/transcript"
 	"github.com/dxinli/claude-multi-session/web"
 )
 
@@ -58,11 +60,12 @@ func runStub() {
 }
 
 type testEnv struct {
-	srvURL string
-	cookie string
-	mgr    *session.Manager
-	runner *tmux.Runner
-	cfg    *config.Config
+	srvURL      string
+	cookie      string
+	mgr         *session.Manager
+	runner      *tmux.Runner
+	cfg         *config.Config
+	projectsDir string
 	// stop shuts down the HTTP test server, to simulate a service restart.
 	stop func()
 }
@@ -105,10 +108,18 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg := &config.Config{Token: "test-token", StateDir: stateDir, Port: 0, ClaudePath: claudePath}
+	projectsDir := filepath.Join(dir, "projects")
+	cfg := &config.Config{
+		Token:       "test-token",
+		StateDir:    stateDir,
+		ProjectsDir: projectsDir,
+		Port:        0,
+		ClaudePath:  claudePath,
+	}
 	mgr, err := session.NewManager(session.Options{
 		Runner:      runner,
 		StateDir:    stateDir,
+		ProjectsDir: projectsDir,
 		Logger:      logger,
 		PaneCommand: pane,
 	})
@@ -128,7 +139,15 @@ func newTestEnvAt(t *testing.T, claudePath string, pane func(*session.Session) s
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	return &testEnv{srvURL: ts.URL, cookie: login(t, ts.URL, cfg.Token), mgr: mgr, runner: runner, cfg: cfg, stop: ts.Close}
+	return &testEnv{
+		srvURL:      ts.URL,
+		cookie:      login(t, ts.URL, cfg.Token),
+		mgr:         mgr,
+		runner:      runner,
+		cfg:         cfg,
+		projectsDir: projectsDir,
+		stop:        ts.Close,
+	}
 }
 
 func login(t *testing.T, baseURL, token string) string {
@@ -864,6 +883,7 @@ func (e *testEnv) recycleService(t *testing.T) *testEnv {
 	mgr, err := session.NewManager(session.Options{
 		Runner:      e.runner,
 		StateDir:    e.cfg.StateDir,
+		ProjectsDir: e.cfg.ProjectsDir,
 		Logger:      logger,
 		PaneCommand: func(*session.Session) string { return "true" },
 	})
@@ -879,7 +899,15 @@ func (e *testEnv) recycleService(t *testing.T) *testEnv {
 	}
 	ts := httptest.NewServer(New(e.cfg, mgr, webFS, logger).Handler())
 	t.Cleanup(ts.Close)
-	return &testEnv{srvURL: ts.URL, cookie: e.cookie, mgr: mgr, runner: e.runner, cfg: e.cfg, stop: ts.Close}
+	return &testEnv{
+		srvURL:      ts.URL,
+		cookie:      e.cookie,
+		mgr:         mgr,
+		runner:      e.runner,
+		cfg:         e.cfg,
+		projectsDir: e.projectsDir,
+		stop:        ts.Close,
+	}
 }
 
 // TestServiceRestartReconnectsAndReplays checks the service restart path at the
@@ -978,4 +1006,173 @@ func TestServiceRestartAdoptsOrphan(t *testing.T) {
 
 	conn := restarted.dial(t, info.ID)
 	readUntil(t, conn, "STUB READY")
+}
+
+// installTranscriptFixture copies a transcript fixture into the project
+// directory a Session would use, so the timeline API reads it exactly as it
+// would read a real Claude Code transcript.
+func installTranscriptFixture(t *testing.T, env *testEnv, sess *session.Session, name string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "transcript", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(env.projectsDir, transcript.EncodeProjectDir(sess.Meta().Cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, sess.Meta().ClaudeSessionID+".jsonl")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestTimelineEndpoint drives the read-only Timeline at the HTTP boundary:
+// a managed Session's transcript renders into paired, render-ready items, the
+// page is paginated by byte offset, and unknown Sessions are 404.
+func TestTimelineEndpoint(t *testing.T) {
+	env := newTestEnv(t)
+	sess, err := env.mgr.Create(context.Background(), "timeline", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), sess.Meta().ID) })
+	installTranscriptFixture(t, env, sess, "normal.jsonl")
+	id := sess.Meta().ID
+
+	// Unauthenticated is rejected.
+	resp, _ := http.Get(env.srvURL + "/api/sessions/" + id + "/timeline")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated timeline = %d, want 401", resp.StatusCode)
+	}
+
+	resp, data := env.req(t, http.MethodGet, "/api/sessions/"+id+"/timeline", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeline = %d (%s), want 200", resp.StatusCode, data)
+	}
+	var tl transcript.Timeline
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatalf("decode timeline %q: %v", data, err)
+	}
+	if tl.Unavailable {
+		t.Fatalf("timeline unavailable: %s", tl.Reason)
+	}
+	if tl.SessionID != sess.Meta().ClaudeSessionID {
+		t.Fatalf("sessionId = %q, want the Session's Claude Session ID", tl.SessionID)
+	}
+	if len(tl.Items) != 11 {
+		t.Fatalf("got %d items, want 11: %+v", len(tl.Items), tl.Items)
+	}
+	if tl.Items[3].Kind != "tool" || tl.Items[3].Name != "Bash" || tl.Items[3].Status != "ok" {
+		t.Fatalf("Bash item = %+v", tl.Items[3])
+	}
+
+	// A page asks for three items; before cursors backwards without overlap.
+	resp, data = env.req(t, http.MethodGet, "/api/sessions/"+id+"/timeline?limit=3", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("paged timeline = %d (%s)", resp.StatusCode, data)
+	}
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	if len(tl.Items) != 3 || !tl.HasMore || tl.Before <= 0 {
+		t.Fatalf("first page = %d items, hasMore=%v, before=%d", len(tl.Items), tl.HasMore, tl.Before)
+	}
+	firstPageFirstOffset := tl.Items[0].Offset
+	resp, data = env.req(t, http.MethodGet,
+		"/api/sessions/"+id+"/timeline?limit=3&before="+strconv.FormatInt(tl.Before, 10), "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("older timeline = %d (%s)", resp.StatusCode, data)
+	}
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	if len(tl.Items) != 3 {
+		t.Fatalf("older page = %d items", len(tl.Items))
+	}
+	if tl.Items[0].Offset >= firstPageFirstOffset {
+		t.Fatalf("older page offset %d >= first page %d", tl.Items[0].Offset, firstPageFirstOffset)
+	}
+
+	// Bad cursors and limits are client errors.
+	for _, q := range []string{"?limit=abc", "?limit=0", "?before=-1", "?before=x"} {
+		resp, _ = env.req(t, http.MethodGet, "/api/sessions/"+id+"/timeline"+q, "")
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("timeline%s = %d, want 400", q, resp.StatusCode)
+		}
+	}
+
+	resp, _ = env.req(t, http.MethodGet, "/api/sessions/missing/timeline", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("timeline of a missing Session = %d, want 404", resp.StatusCode)
+	}
+}
+
+// TestTimelineMissingTranscriptIs200 checks the degradation rule: no
+// transcript is a normal state, not a server error.
+func TestTimelineMissingTranscriptIs200(t *testing.T) {
+	env := newTestEnv(t)
+	sess, err := env.mgr.Create(context.Background(), "no-transcript", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), sess.Meta().ID) })
+
+	resp, data := env.req(t, http.MethodGet, "/api/sessions/"+sess.Meta().ID+"/timeline", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeline without a transcript = %d (%s), want 200", resp.StatusCode, data)
+	}
+	var tl transcript.Timeline
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	if !tl.Unavailable || tl.Reason == "" {
+		t.Fatalf("timeline = %+v, want unavailable with a reason", tl)
+	}
+	if len(tl.Items) != 0 {
+		t.Fatalf("items = %+v, want none", tl.Items)
+	}
+}
+
+// TestPromptInputEndpointWritesToAttachPTY checks the Prompt Box's HTTP input:
+// base64 bytes reach the Attach PTY and the stub pane echoes them. Bad input
+// is rejected before it reaches the PTY.
+func TestPromptInputEndpointWritesToAttachPTY(t *testing.T) {
+	env := newTestEnv(t)
+	sess, err := env.mgr.Create(context.Background(), "prompt", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.mgr.Close(context.Background(), sess.Meta().ID) })
+	id := sess.Meta().ID
+
+	conn := env.dial(t, id)
+	payload := base64.StdEncoding.EncodeToString([]byte("hello\r"))
+	resp, data := env.req(t, http.MethodPost, "/api/sessions/"+id+"/input", `{"data":"`+payload+`"}`)
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("input = %d (%s), want 204", resp.StatusCode, data)
+	}
+	readUntil(t, conn, "STUB ECHO hello")
+
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"invalid base64", `{"data":"!!!"}`, http.StatusBadRequest},
+		{"empty", `{"data":""}`, http.StatusBadRequest},
+		{"malformed", `{"data":`, http.StatusBadRequest},
+		{"too large", `{"data":"` + base64.StdEncoding.EncodeToString(make([]byte, maxInputBytes+1)) + `"}`, http.StatusRequestEntityTooLarge},
+	} {
+		resp, data = env.req(t, http.MethodPost, "/api/sessions/"+id+"/input", tc.body)
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s = %d (%s), want %d", tc.name, resp.StatusCode, data, tc.want)
+		}
+	}
+
+	resp, _ = env.req(t, http.MethodPost, "/api/sessions/missing/input", `{"data":"`+payload+`"}`)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("input to a missing Session = %d, want 404", resp.StatusCode)
+	}
 }

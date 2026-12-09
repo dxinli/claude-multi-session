@@ -84,9 +84,10 @@ func run() error {
 			SocketName: socket,
 			ConfigPath: tmuxConf,
 		},
-		StateDir:   cfg.StateDir,
-		Logger:     loggerAdapter{logger},
-		ClaudePath: cfg.ClaudePath,
+		StateDir:    cfg.StateDir,
+		ProjectsDir: cfg.ProjectsDir,
+		Logger:      loggerAdapter{logger},
+		ClaudePath:  cfg.ClaudePath,
 	})
 	if err != nil {
 		return fmt.Errorf("初始化会话管理失败: %w", err)

@@ -1,0 +1,4 @@
+{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"33333333-3333-4333-8333-333333333333","cwd":"/work/rewind","timestamp":"2026-12-03T10:00:00Z","message":{"role":"user","content":"第一版"}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"33333333-3333-4333-8333-333333333333","cwd":"/work/rewind","timestamp":"2026-12-03T10:00:01Z","message":{"id":"r1","role":"assistant","content":[{"type":"text","text":"第一版回答"}]}}
+{"type":"user","uuid":"u2","parentUuid":null,"sessionId":"33333333-3333-4333-8333-333333333333","cwd":"/work/rewind","timestamp":"2026-12-03T10:00:02Z","message":{"role":"user","content":"第二版"}}
+{"type":"assistant","uuid":"a2","parentUuid":"u2","sessionId":"33333333-3333-4333-8333-333333333333","cwd":"/work/rewind","timestamp":"2026-12-03T10:00:03Z","message":{"id":"r2","role":"assistant","content":[{"type":"text","text":"第二版回答"}]}}

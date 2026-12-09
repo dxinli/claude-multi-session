@@ -1,6 +1,6 @@
 # claude-multi-session
 
-一台机器上多个 **Session** 的管理器，可从浏览器经 **Tailscale** 访问；每个 Session 都是运行在 **tmux** 里的真实 Claude Code **TUI**。
+一台机器上多个 **Session** 的管理器，可从浏览器经 **Tailscale** 访问；每个 Session 都是运行在 **tmux** 里的真实 Claude Code **TUI**，界面以 **Timeline** 为主、终端为逃生口。
 
 ## 词汇
 
@@ -29,6 +29,46 @@ _避免_：孤儿、外来会话
 **Claude Session ID**（Claude 会话 ID）：
 `claude` 内部对话的标识，作为 `--session-id` 传入，`--resume` 时使用；重启后保持不变，“新对话”会换一个新值。
 _避免_：会话 uuid、恢复 id
+
+**Managed Session**（托管会话）：
+管理器创建并持有 **tmux** 与 **Attach PTY** 的 **Session**；可以输入、重启与关闭。
+_避免_：自有会话、本地会话
+
+**Observed Session**（观察会话）：
+不由管理器创建、只能经 **Transcript** 读取的 `claude` 会话；没有可写的 **Attach PTY**，不能直接输入，只能显式以 `--resume` 转成新的 **Session** 继续。
+_避免_：外部会话、导入会话、只读会话
+
+**Transcript**（会话转写）：
+**claude** 为每个 **Claude Session ID** 写下的结构化事件记录（用户消息、助手回复、工具调用与结果、权限决定），存放在 `~/.claude/projects/` 下；它是 **Timeline** 的数据来源，不是终端的字节流。
+_避免_：jsonl、日志、历史
+
+**Timeline**（时间线）：
+一个 **Session** 的结构化视图：实时部分来自会话事件，历史与重连来自 **Transcript**；渲染为消息与 **Tool Card**，与 **Live Output** 的终端字节流是两条独立的数据路径。
+_避免_：聊天记录、对话流
+
+**Tool Card**（工具卡片）：
+**Timeline** 中一次工具调用的可折叠展示单元。
+_避免_：工具块、tool call
+
+### 终端栈
+
+**PTY**（伪终端）：
+内核提供的一对虚拟终端设备：程序在 slave 端看到 TTY 语义（行规程、窗口大小、Ctrl-C 等信号），服务端在 master 端读写字节。它负责 I/O 与终端语义，不负责解析或绘制。
+_避免_：终端、终端模拟器、管道
+
+**Terminal Emulator**（终端模拟器）：
+消费 PTY master 的输出字节，解析 VT 转义序列，维护屏幕网格并绘制；同时把键盘输入编码为字节。xterm.js、Ghostty、Windows Terminal 都属于此类。
+_避免_：终端、TTY、shell
+
+**Multiplexer**（复用器）：
+在程序与客户端之间插入一层：为每个 pane 管理 PTY、维护自己的屏幕网格与 scrollback、支持 detach/attach。tmux 属于此类；它自带 headless 的终端模拟，但不是像素渲染器。
+_避免_：tmux、会话管理器
+
+### 控制面
+
+**Permission Request**（权限请求）：
+`claude` 在调用受保护工具前请求用户批准的交互；管理器可以在它到达 **TUI** 之前替用户决定，结果只有允许或拒绝。
+_避免_：审批、授权、permission prompt
 
 ### 实时终端
 

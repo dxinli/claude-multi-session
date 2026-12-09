@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,12 +20,19 @@ import (
 	"github.com/dxinli/claude-multi-session/internal/claude"
 	"github.com/dxinli/claude-multi-session/internal/config"
 	"github.com/dxinli/claude-multi-session/internal/session"
+	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
 
 const (
 	cookieName   = "cms_token"
 	cookieMaxAge = 30 * 24 * time.Hour
 	maxBodyBytes = 1 << 20
+	// maxInputBytes is the largest Prompt Box write accepted for the Attach
+	// PTY, matching the WebSocket input frame limit (DESIGN §7).
+	maxInputBytes = 64 * 1024
+	// maxInputBodyBytes leaves room for base64 and JSON overhead around one
+	// maxInputBytes payload.
+	maxInputBodyBytes = 128 * 1024
 )
 
 // Server serves the embedded page, the HTTP API and Attach WebSockets.
@@ -52,6 +61,8 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleRenameSession)))
 	s.mux.Handle("POST /api/sessions/{id}/restart", s.auth(http.HandlerFunc(s.handleRestartSession)))
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(http.HandlerFunc(s.handleCloseSession)))
+	s.mux.Handle("GET /api/sessions/{id}/timeline", s.auth(http.HandlerFunc(s.handleTimeline)))
+	s.mux.Handle("POST /api/sessions/{id}/input", s.auth(http.HandlerFunc(s.handleInput)))
 	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
 	s.mux.Handle("GET /api/claude", s.auth(http.HandlerFunc(s.handleClaudeInfo)))
 	s.mux.Handle("POST /api/claude/update", s.auth(http.HandlerFunc(s.handleClaudeUpdate)))
@@ -231,6 +242,80 @@ func (s *Server) handleRestartSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCloseSession(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.Close(r.Context(), r.PathValue("id")); err != nil {
 		writeManagerError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleTimeline returns one page of the Session's Transcript view model.
+// limit defaults to 100 and is clamped to 500; before is the byte-offset cursor
+// returned with the previous page.
+func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
+	limit := transcript.DefaultLimit
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit 必须是正整数")
+			return
+		}
+		limit = n
+	}
+	before := int64(0)
+	if v := r.URL.Query().Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "before 必须是非负字节偏移")
+			return
+		}
+		before = n
+	}
+	tl, err := s.mgr.Timeline(r.PathValue("id"), limit, before)
+	if err != nil {
+		writeManagerError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tl)
+}
+
+type inputRequest struct {
+	Data string `json:"data"`
+}
+
+// handleInput writes Prompt Box bytes to the Attach PTY. It is the HTTP twin of
+// the WebSocket input frame, so the page can send a prompt without opening the
+// terminal pane.
+func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
+	var req inputRequest
+	body := http.MaxBytesReader(w, r.Body, maxInputBodyBytes)
+	if err := json.NewDecoder(body).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "输入过大")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(req.Data)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "data 必须是 base64")
+		return
+	}
+	if len(data) == 0 {
+		writeError(w, http.StatusBadRequest, "输入为空")
+		return
+	}
+	if len(data) > maxInputBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "输入过大")
+		return
+	}
+	sess, ok := s.mgr.Get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
+		return
+	}
+	if err := sess.WriteInput(data); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -3,19 +3,18 @@
 (function () {
   const el = (id) => document.getElementById(id);
 
+  // ---------- DOM ----------
+
   const loginEl = el('login');
   const appEl = el('app');
   const loginForm = el('login-form');
   const tokenInput = el('token');
   const loginError = el('login-error');
-  const listEl = el('session-list');
-  const cardListEl = el('card-list');
-  const dashCountEl = el('dash-count');
-  const titleEl = el('title');
-  const badgeEl = el('badge');
-  const connEl = el('conn');
-  const termEl = el('terminal');
-  const dashboardEl = el('dashboard');
+
+  const sidebar = el('sidebar');
+  const scrim = el('scrim');
+  const btnCloseSidebar = el('btn-close-sidebar');
+  const btnNew = el('btn-new');
   const newForm = el('new-form');
   const newName = el('new-name');
   const newCwd = el('new-cwd');
@@ -23,34 +22,75 @@
   const cwdHints = el('cwd-hints');
   const newError = el('new-error');
   const sessionError = el('session-error');
-  const sidebar = el('sidebar');
-  const backBtn = el('btn-back');
-  const menuBtn = el('btn-menu');
-  const newBtn = el('btn-new');
-  const versionEl = el('claude-version');
+  const sessionGroups = el('session-groups');
+  const connEl = el('conn');
   const versionSideEl = el('claude-version-side');
+
+  const btnBack = el('btn-back');
+  const btnMenu = el('btn-menu');
+  const titleEl = el('title');
+  const subtitleEl = el('subtitle');
+  const badgeEl = el('badge');
+  const btnTerminal = el('btn-terminal');
+  const btnSessionMenu = el('btn-session-menu');
+  const sessionMenu = el('session-menu');
+  const sessionRename = el('session-rename');
+  const sessionRestart = el('session-restart');
+  const sessionFresh = el('session-fresh');
+  const sessionClose = el('session-close');
+  const btnSettings = el('btn-settings');
+  const menuPop = el('menu-pop');
+  const menuUpdate = el('menu-update');
+  const menuAppearance = el('menu-appearance');
+  const versionEl = el('claude-version');
+
   const claudePanel = el('claude-panel');
   const claudePanelTitle = el('claude-panel-title');
   const claudeStatus = el('claude-status');
   const claudeOutput = el('claude-output');
-  const scrim = el('scrim');
+
   const settingsEl = el('settings');
-  const settingsBtn = el('btn-settings');
-  const menuPop = el('menu-pop');
-  const menuUpdate = el('menu-update');
-  const menuAppearance = el('menu-appearance');
   const settingsBackdrop = el('settings-backdrop');
   const fontSizeEl = el('font-size');
   const cursorBlinkEl = el('cursor-blink');
+
+  const overviewEl = el('overview');
+  const overviewCountEl = el('overview-count');
+  const overviewNeeds = el('overview-needs');
+  const overviewRunning = el('overview-running');
+  const overviewRecent = el('overview-recent');
+  const overviewNeedsCount = el('overview-needs-count');
+  const overviewRunningCount = el('overview-running-count');
+  const overviewRecentCount = el('overview-recent-count');
+
+  const sessionView = el('session-view');
+  const timelineEl = el('timeline');
+  const timelineItemsEl = el('timeline-items');
+  const timelineMoreEl = el('timeline-more');
+  const timelineStatusEl = el('timeline-status');
+
+  const promptForm = el('prompt-form');
+  const promptInput = el('prompt-input');
+  const promptSend = el('prompt-send');
+  const promptError = el('prompt-error');
+
+  const terminalPane = el('terminal-pane');
+  const termEl = el('terminal');
+  const btnTerminalClose = el('btn-terminal-close');
+  const termSearch = el('term-search');
+  const termSearchPrev = el('term-search-prev');
+  const termSearchNext = el('term-search-next');
   const keybar = el('keybar');
   const ctrlLatch = el('key-ctrl');
 
-  let term = null;
-  let fitAddon = null;
-  let socket = null;
+  // ---------- state ----------
+
   let sessions = [];
   let roots = [];
   let currentId = null;
+  let currentSession = null;
+
+  let socket = null;
   let inReplay = false;
   let lastCols = 0;
   let lastRows = 0;
@@ -60,7 +100,35 @@
   let pollTimer = null;
   let claudePath = '';
 
+  let termAdapter = null;
+  let terminalOpen = false;
+  let pendingBytes = [];
+  let pendingBytesSize = 0;
+
+  let timelineItems = [];
+  let timelineBefore = 0;
+  let timelineHasMore = false;
+  let timelineOlderLoaded = false;
+  let timelineUnavailable = false;
+  let timelineReason = '';
+  let timelineError = '';
+  let timelineLoading = false;
+  let timelineSeq = 0;
+  // Details state survives the 5-second Timeline refresh. Without it, an
+  // expanded Tool Card would snap shut while the user is reading it.
+  let toolOpenState = new Map();
+  let thinkingOpenState = new Map();
+
+  const drafts = new Map();
+
   // ---------- helpers ----------
+
+  function make(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
 
   function b64encode(bytes) {
     let bin = '';
@@ -87,18 +155,13 @@
     }[c]));
   }
 
-  function stateLabel(state) {
-    return { running: '运行中', attached: '已连接', exited: '已退出' }[state] || state;
+  function basename(path) {
+    const parts = String(path || '').split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : (path || '未知目录');
   }
 
-  // metaLabel is the list's second line: state, exit code, and last output time.
-  function metaLabel(s) {
-    let text = stateLabel(s.state);
-    if (s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null) {
-      text += ' · 退出码 ' + s.exitCode;
-    }
-    if (relativeTime(s.lastOutputAt)) text += ' · ' + relativeTime(s.lastOutputAt);
-    return text;
+  function stateLabel(state) {
+    return { running: '运行中', attached: '运行中', exited: '已退出' }[state] || state;
   }
 
   function relativeTime(iso) {
@@ -112,6 +175,28 @@
     return Math.floor(seconds / 86400) + ' 天前';
   }
 
+  function formatTimestamp(iso) {
+    const t = Date.parse(iso);
+    if (!t) return '';
+    const d = new Date(t);
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    return sameDay
+      ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+      : (d.getMonth() + 1) + '月' + d.getDate() + '日 ' +
+        String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function metaLabel(s) {
+    let text = stateLabel(s.state);
+    if (s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null) {
+      text += ' · 退出码 ' + s.exitCode;
+    }
+    const rel = relativeTime(s.lastOutputAt || s.createdAt);
+    if (rel) text += ' · ' + rel;
+    return text;
+  }
+
   async function api(path, options) {
     const res = await fetch(path, Object.assign({ credentials: 'same-origin' }, options));
     if (res.status === 204) return null;
@@ -120,12 +205,20 @@
     if (!res.ok) {
       const err = new Error((body && body.error) || ('HTTP ' + res.status));
       err.status = res.status;
-      // Keep the parsed body: the update endpoint returns the CLI output
-      // alongside the error, and the page shows both.
       err.body = body;
       throw err;
     }
     return body;
+  }
+
+  function handleAuthError(err) {
+    if (err && err.status === 401) {
+      stopPolling();
+      disconnect();
+      showLogin();
+      return true;
+    }
+    return false;
   }
 
   // ---------- login ----------
@@ -165,10 +258,11 @@
       ]);
       roots = (rootInfo && rootInfo.roots) || [];
       showApp();
-      renderSessions(list);
+      sessions = list || [];
+      updateCwdOptions();
+      showOverview();
       loadClaudeInfo();
       startPolling();
-      scheduleFit(0);
     } catch (err) {
       showLogin();
       if (err.status !== 401) loginError.textContent = err.message;
@@ -177,9 +271,6 @@
 
   // ---------- claude version and update ----------
 
-  // showClaudeVersion puts what `claude --version` reports in the top bar and
-  // the sidebar. A failed lookup still ends with a label and the reason as a
-  // tooltip, so the bar never stays on the placeholder.
   function showClaudeVersion(info) {
     const label = info && info.version ? 'claude v' + info.version : 'claude 版本未知';
     versionEl.textContent = label;
@@ -209,9 +300,6 @@
     }
   }
 
-  // runUpdate executes `claude update` and shows its output. The menu item is
-  // re-enabled in `finally`, and failures display the CLI output and the error
-  // instead of leaving the user waiting.
   async function runUpdate() {
     menuUpdate.disabled = true;
     menuUpdate.textContent = '更新中…';
@@ -221,12 +309,11 @@
       if (version) showClaudeVersion({ version: version });
       const running = sessions.filter((s) => s.state !== 'exited').length;
       let status = version ? '现在安装的是 v' + version + '。' : '';
-      if (running) {
-        status += '运行中的 ' + running + ' 个会话要重启后才使用新版本。';
-      }
+      if (running) status += '运行中的 ' + running + ' 个会话要重启后才使用新版本。';
       const output = (result && result.output) || '（claude update 没有输出）';
       showClaudePanel('claude update 完成', status, output);
     } catch (err) {
+      if (handleAuthError(err)) return;
       const body = err.body || {};
       let status = '更新失败：' + err.message;
       const running = sessions.filter((s) => s.state !== 'exited').length;
@@ -234,19 +321,12 @@
       showClaudePanel('claude update 失败', status, body.output || '（没有输出）');
     } finally {
       menuUpdate.disabled = false;
-      menuUpdate.textContent = '更新';
+      menuUpdate.textContent = '更新 claude';
     }
   }
 
-  menuUpdate.addEventListener('click', () => {
-    closeMenu();
-    runUpdate();
-  });
-
   // ---------- sessions ----------
 
-  // updateCwdOptions offers the configured roots and the cwds already in use
-  // as datalist candidates. Typing any other absolute path stays allowed.
   function updateCwdOptions() {
     const seen = new Set();
     newCwdList.textContent = '';
@@ -257,132 +337,138 @@
       option.value = dir;
       newCwdList.appendChild(option);
     }
-    // Quick chips in the form: the configured roots, one tap each.
     const used = new Set();
     cwdHints.textContent = '';
     for (const dir of roots) {
       if (used.has(dir)) continue;
       used.add(dir);
-      const chip = document.createElement('button');
+      const chip = make('button', 'cwd-chip', dir);
       chip.type = 'button';
-      chip.className = 'cwd-chip';
-      chip.textContent = dir;
       chip.title = dir;
       chip.addEventListener('click', () => { newCwd.value = dir; newCwd.focus(); });
       cwdHints.appendChild(chip);
     }
   }
 
-  // renderSessions fills both the sidebar rows and the dashboard cards from the
-  // same list; both views stay in sync through polling.
-  function renderSessions(list) {
-    sessions = list || [];
-    updateCwdOptions();
-    renderRows();
-    renderCards();
-    renderDashCount();
-  }
-
-  function renderDashCount() {
-    const n = sessions.length;
-    dashCountEl.textContent = n === 0
-      ? '还没有会话'
-      : (n + ' 个会话' + (sessions.filter((s) => s.state === 'exited').length
-        ? '，' + sessions.filter((s) => s.state === 'exited').length + ' 个已退出' : ''));
-  }
-
-  // ---------- sidebar rows ----------
-
-  function renderRows() {
-    listEl.textContent = '';
-    for (const s of sessions) {
-      const li = document.createElement('li');
-      li.className = 'session-item' + (s.id === currentId ? ' active' : '');
-      li.innerHTML =
-        '<div class="name"><span class="dot ' + escapeHtml(s.state) + '"></span>' +
-        '<span>' + escapeHtml(s.name) + '</span></div>' +
-        '<div class="cwd">' + escapeHtml(s.cwd) + '</div>' +
-        '<div class="meta">' + escapeHtml(metaLabel(s)) + '</div>' +
-        // An exited Session offers restart; a running one only rename and close.
-        (s.state === 'exited'
-          ? '<div class="restart-row">' +
-            (s.adopted ? '' : '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>') +
-            '<button type="button" class="mini fresh" title="重启，从空对话开始">新对话</button>' +
-            '</div>'
-          : '') +
-        '<div class="actions">' +
-        '<button type="button" class="mini rename" title="重命名">✎</button>' +
-        '<button type="button" class="mini danger close" title="关闭">✕</button>' +
-        '</div>';
-      li.addEventListener('click', () => selectSession(s));
-      bindSessionActions(li, s, '.resume', () => restartSession(s, true));
-      bindSessionActions(li, s, '.fresh', () => restartSession(s));
-      bindSessionActions(li, s, '.rename', () => renameSession(s));
-      bindSessionActions(li, s, '.close', () => closeSession(s));
-      listEl.appendChild(li);
+  function groupSessions(list) {
+    const groups = new Map();
+    for (const s of list) {
+      const key = s.cwd || '未知目录';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(s);
     }
+    return Array.from(groups.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([cwd, items]) => [cwd, items.sort((a, b) => a.name.localeCompare(b.name))]);
   }
 
-  function bindSessionActions(li, s, selector, handler) {
-    const btn = li.querySelector(selector);
-    if (!btn) return;
-    btn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      handler();
-    });
-  }
-
-  // ---------- dashboard cards ----------
-
-  function renderCards() {
-    cardListEl.textContent = '';
+  function renderSidebar() {
+    sessionGroups.textContent = '';
     if (!sessions.length) {
-      const li = document.createElement('li');
-      li.className = 'empty-item';
-      li.innerHTML =
-        '<div class="big"><div>还没有会话</div>' +
-        '<div>在上面点击「新建会话」，为任意目录创建一个 claude 对话。</div></div>';
-      cardListEl.appendChild(li);
+      const empty = make('p', 'sidebar-empty', '还没有会话。点击上面的「新建会话」。');
+      sessionGroups.appendChild(empty);
       return;
     }
-    for (const s of sessions) {
-      const li = document.createElement('li');
-      li.className = 'session-card' + (s.id === currentId ? ' active' : '');
-      li.innerHTML =
-        '<div class="card-top">' +
-        '<div class="dot ' + escapeHtml(s.state) + '"></div>' +
-        '<div class="card-name">' + escapeHtml(s.name) + '</div>' +
-        '<div class="card-state ' + escapeHtml(s.state) + '">' +
-        stateLabel(s.state) + '</div>' +
-        '</div>' +
-        '<div class="card-cwd">' + escapeHtml(s.cwd) + '</div>' +
-        '<div class="card-meta">' + escapeHtml(metaLabel(s)) + '</div>' +
-        '<div class="card-actions">' +
-        // An Adopted Session has no conversation to resume, so it only offers
-        // 新对话, the same rule the sidebar rows use.
-        (s.state === 'exited'
-          ? (s.adopted ? '' : '<button type="button" class="mini resume" title="重启并接着原对话">重启</button>') +
-            '<button type="button" class="mini fresh" title="重启，从空对话开始">新对话</button>'
-          : '') +
-        '<button type="button" class="mini rename" title="重命名">✎</button>' +
-        '<button type="button" class="mini danger close" title="关闭">✕</button>' +
-        '</div>';
-      li.addEventListener('click', () => selectSession(s));
-      bindCardAction(li, s, '.resume', () => restartSession(s, true));
-      bindCardAction(li, s, '.fresh', () => restartSession(s));
-      bindCardAction(li, s, '.rename', () => renameSession(s));
-      bindCardAction(li, s, '.close', () => closeSession(s));
-      cardListEl.appendChild(li);
+    for (const [cwd, list] of groupSessions(sessions)) {
+      const group = make('div', 'cwd-group');
+      const head = make('div', 'cwd-head');
+      head.title = cwd;
+      head.appendChild(make('span', 'cwd-name', basename(cwd)));
+      head.appendChild(make('span', 'cwd-count', String(list.length)));
+      group.appendChild(head);
+
+      const ul = make('ul', 'session-rows');
+      for (const s of list) ul.appendChild(renderSessionRow(s));
+      group.appendChild(ul);
+      sessionGroups.appendChild(group);
     }
   }
 
-  function bindCardAction(card, s, selector, handler) {
-    const btn = card.querySelector(selector);
-    if (!btn) return;
-    btn.addEventListener('click', (ev) => {
+  function renderSessionRow(s) {
+    const li = make('li', 'session-item' + (s.id === currentId ? ' active' : ''));
+    const body = make('button', 'row-main');
+    body.type = 'button';
+    const top = make('span', 'row-top');
+    top.appendChild(make('span', 'dot ' + s.state));
+    top.appendChild(make('span', 'row-name', s.name));
+    body.appendChild(top);
+    body.appendChild(make('span', 'row-meta', metaLabel(s)));
+    body.addEventListener('click', () => selectSession(s));
+    li.appendChild(body);
+
+    // Restart actions live on the overview cards and the Session menu, so the
+    // sidebar row stays narrow; rename and close are always quick to reach.
+    const actions = make('div', 'row-actions');
+    actions.appendChild(miniButton('✎', () => renameSession(s)));
+    const closeBtn = miniButton('✕', () => closeSession(s));
+    closeBtn.classList.add('danger');
+    actions.appendChild(closeBtn);
+    li.appendChild(actions);
+    return li;
+  }
+
+  function miniButton(text, handler) {
+    const b = make('button', 'mini', text);
+    b.type = 'button';
+    b.addEventListener('click', (ev) => {
       ev.stopPropagation();
       handler();
     });
+    return b;
+  }
+
+  function needsAttention(s) {
+    return s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null && s.exitCode !== 0;
+  }
+
+  function isRunning(s) {
+    return s.state === 'running' || s.state === 'attached';
+  }
+
+  function renderOverview() {
+    const needs = sessions.filter(needsAttention);
+    const running = sessions.filter(isRunning);
+    const recent = sessions.filter((s) => !needsAttention(s) && !isRunning(s));
+    fillOverviewGroup(overviewNeeds, overviewNeedsCount, needs, '没有需要你处理的会话');
+    fillOverviewGroup(overviewRunning, overviewRunningCount, running, '没有运行中的会话');
+    fillOverviewGroup(overviewRecent, overviewRecentCount, recent, '还没有结束的会话');
+    overviewCountEl.textContent = sessions.length
+      ? sessions.length + ' 个会话'
+      : '还没有会话';
+  }
+
+  function fillOverviewGroup(container, countEl, list, emptyText) {
+    container.textContent = '';
+    countEl.textContent = String(list.length);
+    if (!list.length) {
+      container.appendChild(make('p', 'group-empty', emptyText));
+      return;
+    }
+    for (const s of list) container.appendChild(renderOverviewCard(s));
+  }
+
+  function renderOverviewCard(s) {
+    const card = make('article', 'overview-card' + (s.id === currentId ? ' active' : ''));
+    const top = make('div', 'card-top');
+    top.appendChild(make('span', 'dot ' + s.state));
+    top.appendChild(make('h3', 'card-name', s.name));
+    top.appendChild(make('span', 'card-state ' + s.state, stateLabel(s.state)));
+    card.appendChild(top);
+    card.appendChild(make('p', 'card-cwd', s.cwd));
+    card.appendChild(make('p', 'card-meta', metaLabel(s)));
+    const actions = make('div', 'card-actions');
+    if (s.state === 'exited') {
+      if (!s.adopted) actions.appendChild(miniButton('重启', () => restartSession(s, true)));
+      actions.appendChild(miniButton('新对话', () => restartSession(s, false)));
+    }
+    actions.appendChild(miniButton('重命名', () => renameSession(s)));
+    const closeBtn = miniButton('关闭', () => closeSession(s));
+    closeBtn.classList.add('danger');
+    actions.appendChild(closeBtn);
+    card.appendChild(actions);
+    card.addEventListener('click', () => selectSession(s));
+    actions.addEventListener('click', (ev) => ev.stopPropagation());
+    return card;
   }
 
   async function renameSession(s) {
@@ -400,12 +486,10 @@
       if (s.id === currentId) updateHeader(updated);
       await refreshSessions();
     } catch (err) {
-      sessionError.textContent = err.message;
+      if (!handleAuthError(err)) sessionError.textContent = err.message;
     }
   }
 
-  // restartSession restarts an exited Session. resume picks the conversation
-  // mode; a new conversation drops the old one, so it asks first.
   async function restartSession(s, resume) {
     sessionError.textContent = '';
     if (!resume && !window.confirm('从空对话重启 “' + s.name + '”？原来的对话不会再接上。')) return;
@@ -416,9 +500,12 @@
         body: JSON.stringify({ resume: !!resume })
       });
       await refreshSessions();
-      const current = sessions.find((x) => x.id === s.id);
-      if (current && currentId === s.id) showTerminal(current);    } catch (err) {
-      sessionError.textContent = err.message;
+      if (currentId === s.id) {
+        const now = sessions.find((x) => x.id === s.id);
+        if (now) selectSession(now);
+      }
+    } catch (err) {
+      if (!handleAuthError(err)) sessionError.textContent = err.message;
     }
   }
 
@@ -427,36 +514,44 @@
     if (!window.confirm('关闭会话 “' + s.name + '”？其中的 tmux 会话会被终止。')) return;
     try {
       await api('/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE' });
-      if (s.id === currentId) {
-        currentId = null;
-        disconnect();
-        if (term) term.reset();
-        showDashboard();
-      }
+      if (s.id === currentId) showOverview();
       await refreshSessions();
     } catch (err) {
-      sessionError.textContent = err.message;
+      if (!handleAuthError(err)) sessionError.textContent = err.message;
     }
   }
 
   async function refreshSessions() {
     try {
       const list = await api('/api/sessions');
-      renderSessions(list);
-      const cur = list.find((s) => s.id === currentId);
-      if (cur) updateHeader(cur);
-    } catch (err) {
-      if (err.status === 401) {
-        stopPolling();
-        disconnect();
-        showLogin();
+      sessions = list || [];
+      updateCwdOptions();
+      renderSidebar();
+      if (currentId) {
+        const cur = sessions.find((s) => s.id === currentId);
+        if (!cur) {
+          showOverview();
+        } else {
+          currentSession = cur;
+          updateHeader(cur);
+          renderOverview();
+        }
+      } else {
+        renderOverview();
       }
+    } catch (err) {
+      handleAuthError(err);
     }
   }
 
   function startPolling() {
     stopPolling();
-    pollTimer = setInterval(refreshSessions, 5000);
+    pollTimer = setInterval(async () => {
+      await refreshSessions();
+      if (currentId && !timelineOlderLoaded && !timelineLoading) {
+        loadTimeline(false);
+      }
+    }, 5000);
   }
 
   function stopPolling() {
@@ -467,69 +562,236 @@
   }
 
   function updateHeader(s) {
-    titleEl.textContent = s.name + ' — ' + s.cwd;
+    titleEl.textContent = s.name;
+    subtitleEl.textContent = s.cwd;
+    subtitleEl.title = s.cwd;
     badgeEl.classList.remove('hidden');
     badgeEl.textContent = metaLabel(s);
+    badgeEl.className = 'badge ' + s.state;
+
+    btnBack.classList.remove('hidden');
+    btnTerminal.classList.remove('hidden');
+    btnSessionMenu.classList.remove('hidden');
+    sessionRename.classList.remove('hidden');
+    sessionClose.classList.remove('hidden');
+    sessionRestart.classList.toggle('hidden', s.state !== 'exited' || s.adopted);
+    sessionFresh.classList.toggle('hidden', s.state !== 'exited');
   }
 
   // ---------- views ----------
 
-  // showDashboard is the landing view: cards instead of the terminal. Closing a
-  // session or coming back from one lands here.
-  function showDashboard() {
-    dashboardEl.classList.remove('hidden');
-    termEl.classList.add('hidden');
-    keybar.classList.remove('enabled');
-    backBtn.classList.add('hidden');
-    menuBtn.classList.add('hidden');
-    setCtrlLatch(false);
-    titleEl.textContent = '会话列表';
-    badgeEl.classList.add('hidden');
-    renderCards();
-    renderRows();
+  function saveDraft() {
+    if (currentId) drafts.set(currentId, promptInput.value);
   }
 
-  // showTerminal opens the terminal on a Session. The dashboard swaps away; the
-  // WebSocket is (re)built when a Session is actually selected.
-  function showTerminal(s) {
-    if (!s) return;
-    currentId = s.id;
-    dashboardEl.classList.add('hidden');
-    termEl.classList.remove('hidden');
-    backBtn.classList.remove('hidden');
-    menuBtn.classList.remove('hidden');
-    updateHeader(s);
-    renderCards();
-    renderRows();
-    ensureTerm();
-    setKeybarEnabled(true);
-    if (!socket || socket.readyState === WebSocket.CLOSED) {
-      connect(s.id);
-    }
+  function restoreDraft(id) {
+    promptInput.value = drafts.get(id) || '';
+    autoGrowPrompt();
+  }
+
+  function showOverview() {
+    saveDraft();
+    currentId = null;
+    currentSession = null;
+    timelineSeq++;
+    closeTerminal();
+    disconnect();
+    closeMenus();
+    overviewEl.classList.remove('hidden');
+    sessionView.classList.add('hidden');
+    btnBack.classList.add('hidden');
+    btnTerminal.classList.add('hidden');
+    btnSessionMenu.classList.add('hidden');
+    badgeEl.classList.add('hidden');
+    subtitleEl.textContent = '';
+    titleEl.textContent = '总览';
+    promptError.textContent = '';
+    renderSidebar();
+    renderOverview();
   }
 
   function selectSession(s) {
-    showTerminal(s);
+    if (!s) return;
+    if (currentId && currentId !== s.id) saveDraft();
+    const changed = currentId !== s.id;
+    currentId = s.id;
+    currentSession = s;
+    if (changed) {
+      timelineSeq++;
+      timelineItems = [];
+      timelineBefore = 0;
+      timelineHasMore = false;
+      timelineOlderLoaded = false;
+      timelineUnavailable = false;
+      timelineReason = '';
+      timelineError = '';
+      timelineLoading = false;
+      toolOpenState = new Map();
+      thinkingOpenState = new Map();
+      restoreDraft(s.id);
+    }
+    overviewEl.classList.add('hidden');
+    sessionView.classList.remove('hidden');
+    updateHeader(s);
+    renderSidebar();
+    renderOverview();
+    renderTimeline();
+    loadTimeline(false);
+    connect(s.id);
     closeDrawer();
   }
 
-  backBtn.addEventListener('click', () => {
-    disconnect();
-    showDashboard();
+  function showTerminal() {
+    if (!currentId) return;
+    terminalOpen = true;
+    terminalPane.classList.remove('hidden');
+    btnTerminal.setAttribute('aria-pressed', 'true');
+    btnTerminal.title = '收起终端';
+    setKeybarEnabled(true);
+    ensureTerm();
+    feedPending();
+    requestAnimationFrame(() => {
+      doFit();
+      if (termAdapter) {
+        termAdapter.scrollToBottom();
+        termAdapter.focus();
+      }
+    });
+  }
+
+  function closeTerminal() {
+    terminalOpen = false;
+    terminalPane.classList.add('hidden');
+    btnTerminal.setAttribute('aria-pressed', 'false');
+    btnTerminal.title = '终端';
+    setKeybarEnabled(false);
+  }
+
+  btnBack.addEventListener('click', showOverview);
+  btnTerminal.addEventListener('click', () => {
+    if (terminalOpen) closeTerminal();
+    else showTerminal();
+  });
+  btnTerminalClose.addEventListener('click', closeTerminal);
+
+  // ---------- drawer and menus ----------
+
+  function openDrawer() {
+    sidebar.classList.add('open');
+    scrim.classList.add('show');
+  }
+
+  function closeDrawer() {
+    sidebar.classList.remove('open');
+    scrim.classList.remove('show');
+  }
+
+  btnMenu.addEventListener('click', () => {
+    if (sidebar.classList.contains('open')) closeDrawer();
+    else openDrawer();
+  });
+  btnCloseSidebar.addEventListener('click', closeDrawer);
+  scrim.addEventListener('click', closeDrawer);
+
+  function closeMenus() {
+    menuPop.classList.add('hidden');
+    sessionMenu.classList.add('hidden');
+    btnSettings.setAttribute('aria-expanded', 'false');
+    btnSessionMenu.setAttribute('aria-expanded', 'false');
+  }
+
+  btnSettings.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const willOpen = menuPop.classList.contains('hidden');
+    closeMenus();
+    if (willOpen) {
+      menuPop.classList.remove('hidden');
+      btnSettings.setAttribute('aria-expanded', 'true');
+    }
   });
 
-  // New session button and form.
-  newBtn.addEventListener('click', () => {
+  btnSessionMenu.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const willOpen = sessionMenu.classList.contains('hidden');
+    closeMenus();
+    if (willOpen) {
+      sessionMenu.classList.remove('hidden');
+      btnSessionMenu.setAttribute('aria-expanded', 'true');
+    }
+  });
+
+  menuAppearance.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    closeMenus();
+    openSettings();
+  });
+  menuUpdate.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    closeMenus();
+    runUpdate();
+  });
+
+  sessionRename.addEventListener('click', () => {
+    closeMenus();
+    if (currentSession) renameSession(currentSession);
+  });
+  sessionRestart.addEventListener('click', () => {
+    closeMenus();
+    if (currentSession) restartSession(currentSession, true);
+  });
+  sessionFresh.addEventListener('click', () => {
+    closeMenus();
+    if (currentSession) restartSession(currentSession, false);
+  });
+  sessionClose.addEventListener('click', () => {
+    closeMenus();
+    if (currentSession) closeSession(currentSession);
+  });
+
+  document.addEventListener('click', (ev) => {
+    if (!menuPop.classList.contains('hidden') || !sessionMenu.classList.contains('hidden')) {
+      if (ev.target.closest('.dropdown')) return;
+      closeMenus();
+    }
+    if (settingsEl.classList.contains('hidden')) return;
+    if (settingsEl.contains(ev.target)) return;
+    closeSettings();
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    if (!menuPop.classList.contains('hidden') || !sessionMenu.classList.contains('hidden')) {
+      closeMenus();
+      return;
+    }
+    if (sidebar.classList.contains('open')) {
+      closeDrawer();
+      return;
+    }
+    if (!settingsEl.classList.contains('hidden')) {
+      closeSettings();
+      return;
+    }
+    if (terminalOpen) {
+      closeTerminal();
+      return;
+    }
+    if (currentId) showOverview();
+  });
+
+  // ---------- new session ----------
+
+  btnNew.addEventListener('click', () => {
     const willOpen = newForm.classList.contains('hidden');
     newForm.classList.toggle('hidden');
-    newBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    btnNew.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     newError.textContent = '';
     if (willOpen) newCwd.focus();
   });
 
   el('btn-cancel-new').addEventListener('click', () => {
     newForm.classList.add('hidden');
-    newBtn.setAttribute('aria-expanded', 'false');
+    btnNew.setAttribute('aria-expanded', 'false');
     newError.textContent = '';
   });
 
@@ -544,254 +806,517 @@
       });
       newName.value = '';
       newForm.classList.add('hidden');
-      newBtn.setAttribute('aria-expanded', 'false');
+      btnNew.setAttribute('aria-expanded', 'false');
       await refreshSessions();
       const picked = sessions.find((x) => x.id === created.id) || created;
       selectSession(picked);
     } catch (err) {
-      newError.textContent = err.message;
+      if (!handleAuthError(err)) newError.textContent = err.message;
     }
   });
 
-  // ---------- drawer ----------
+  // ---------- markdown ----------
 
-  function openDrawer() {
-    sidebar.classList.add('open');
-    scrim.classList.add('show');
-  }
-
-  function closeDrawer() {
-    sidebar.classList.remove('open');
-    scrim.classList.remove('show');
-  }
-
-  menuBtn.addEventListener('click', () => {
-    if (sidebar.classList.contains('open')) closeDrawer();
-    else openDrawer();
-  });
-
-  el('btn-close-sidebar').addEventListener('click', closeDrawer);
-  scrim.addEventListener('click', closeDrawer);
-
-  document.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Escape') return;
-    if (!menuPop.classList.contains('hidden')) {
-      closeMenu();
-      return;
+  function renderMarkdown(text) {
+    if (!text) return '';
+    if (!window.marked || !window.DOMPurify) {
+      return escapeHtml(text).replace(/\n/g, '<br>');
     }
-    if (sidebar.classList.contains('open')) {
-      closeDrawer();
-      return;
-    }
-    if (!settingsEl.classList.contains('hidden')) {
-      closeSettings();
-      return;
-    }
-    if (!dashboardEl.classList.contains('hidden')) {
-      // Escape leaves a session's terminal back to the dashboard.
-      disconnect();
-      showDashboard();
-    }
-  });
-
-  // ---------- appearance ----------
-
-  // Appearance Settings live in this browser only: the font size and theme
-  // change how xterm.js draws, never the Session's Terminal Size (DESIGN §18).
-  const settingsKey = 'cms.appearance.v1';
-  const fontSizeMin = 10;
-  const fontSizeMax = 28;
-  // Terminal font families; each is a stack ending in generic fallbacks so a
-  // machine missing the named font still renders instead of falling back to an
-  // ugly default. Order matters: named fonts first.
-  const fontStacks = {
-    system: {
-      ui: 'system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif',
-      term: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-    },
-    jetbrains: {
-      ui: '"JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      term: '"JetBrains Mono", "Cascadia Mono", "Noto Sans Mono", "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-    },
-    cascadia: {
-      ui: '"Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      term: '"Cascadia Mono", "JetBrains Mono", "Noto Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-    },
-    noto: {
-      ui: '"Noto Sans Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      term: '"Noto Sans Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
-    }
-  };
-  const themes = {
-    dark: {
-      background: '#000000',
-      foreground: '#d7dce3',
-      cursor: '#5ea1ff',
-      cursorAccent: '#000000',
-      selectionBackground: 'rgba(94, 161, 255, 0.35)'
-    },
-    light: {
-      background: '#ffffff',
-      foreground: '#1c2430',
-      cursor: '#1f6feb',
-      cursorAccent: '#ffffff',
-      selectionBackground: 'rgba(31, 111, 235, 0.25)'
-    }
-  };
-  let appearance = loadAppearance();
-
-  function loadAppearance() {
-    const defaults = { theme: 'dark', fontSize: 14, cursorBlink: true, fontFamily: 'jetbrains' };
-    let saved = {};
     try {
-      saved = JSON.parse(localStorage.getItem(settingsKey)) || {};
-    } catch (e) { /* storage unavailable or corrupt: use defaults */ }
-    const fontSize = Number(saved.fontSize);
-    const fontFamily = Object.prototype.hasOwnProperty.call(fontStacks, saved.fontFamily)
-      ? saved.fontFamily : defaults.fontFamily;
-    return {
-      theme: saved.theme === 'light' ? 'light' : 'dark',
-      fontSize: Number.isInteger(fontSize) && fontSize >= fontSizeMin && fontSize <= fontSizeMax
-        ? fontSize : defaults.fontSize,
-      cursorBlink: saved.cursorBlink !== false,
-      fontFamily
-    };
+      const html = window.marked.parse(text, { gfm: true, breaks: false });
+      return window.DOMPurify.sanitize(html, {
+        USE_PROFILES: { html: true },
+        ADD_ATTR: ['target', 'rel']
+      });
+    } catch (e) {
+      return escapeHtml(text);
+    }
   }
 
-  function saveAppearance() {
+  function hardenLinks(root) {
+    for (const a of root.querySelectorAll('a[href]')) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
+  }
+
+  function markdownBlock(text, cls) {
+    const div = make('div', cls || 'md');
+    div.innerHTML = renderMarkdown(text);
+    hardenLinks(div);
+    return div;
+  }
+
+  // ---------- timeline ----------
+
+  function itemKey(it) {
+    return [
+      it.offset,
+      it.kind,
+      it.id || '',
+      it.name || '',
+      it.role || '',
+      it.text ? it.text.length : 0,
+      it.text ? it.text.slice(0, 48) : ''
+    ].join('|');
+  }
+
+  function mergeItems(existing, incoming) {
+    const map = new Map();
+    for (const it of existing) map.set(itemKey(it), it);
+    for (const it of incoming) map.set(itemKey(it), it);
+    return Array.from(map.values()).sort((a, b) => a.offset - b.offset);
+  }
+
+  async function loadTimeline(older) {
+    if (!currentId || timelineLoading) return;
+    if (older && timelineBefore <= 0) return;
+    const id = currentId;
+    const seq = ++timelineSeq;
+    timelineLoading = true;
+    timelineError = '';
+    renderTimeline();
+
+    const params = new URLSearchParams({ limit: '100' });
+    if (older && timelineBefore > 0) params.set('before', String(timelineBefore));
+
     try {
-      localStorage.setItem(settingsKey, JSON.stringify(appearance));
-    } catch (e) { /* private mode or full storage: settings last for this page only */ }
-  }
-
-  function applyAppearance() {
-    document.documentElement.dataset.theme = appearance.theme;
-    const stacks = fontStacks[appearance.fontFamily];
-    document.documentElement.style.setProperty('--ui-font', stacks.ui);
-    fontSizeEl.textContent = String(appearance.fontSize);
-    cursorBlinkEl.checked = appearance.cursorBlink;
-    for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
-      b.setAttribute('aria-pressed', b.dataset.themeChoice === appearance.theme ? 'true' : 'false');
+      const tl = await api('/api/sessions/' + encodeURIComponent(id) + '/timeline?' + params.toString());
+      if (seq !== timelineSeq || currentId !== id) return;
+      timelineUnavailable = !!tl.unavailable;
+      timelineReason = tl.reason || '';
+      const items = tl.items || [];
+      if (older) {
+        timelineItems = mergeItems(timelineItems, items);
+        timelineOlderLoaded = true;
+        timelineBefore = tl.before || 0;
+        timelineHasMore = !!tl.hasMore;
+      } else if (timelineOlderLoaded) {
+        timelineItems = mergeItems(timelineItems, items);
+      } else {
+        timelineItems = items;
+        timelineBefore = tl.before || 0;
+        timelineHasMore = !!tl.hasMore;
+      }
+    } catch (err) {
+      if (seq !== timelineSeq) return;
+      if (!handleAuthError(err)) timelineError = err.message;
+    } finally {
+      if (seq === timelineSeq) {
+        timelineLoading = false;
+        renderTimeline({ prepend: older });
+      }
     }
-    for (const b of settingsEl.querySelectorAll('[data-font-choice]')) {
-      b.setAttribute('aria-pressed', b.dataset.fontChoice === appearance.fontFamily ? 'true' : 'false');
+  }
+
+  function renderTimeline(options) {
+    options = options || {};
+    const oldHeight = timelineEl.scrollHeight;
+    const oldTop = timelineEl.scrollTop;
+    const nearBottom = oldHeight - oldTop - timelineEl.clientHeight < 140;
+
+    timelineItemsEl.textContent = '';
+    timelineStatusEl.classList.add('hidden');
+    timelineStatusEl.textContent = '';
+    timelineStatusEl.className = 'timeline-status hidden';
+
+    timelineMoreEl.classList.toggle('hidden',
+      !(timelineHasMore && timelineBefore > 0 && !timelineUnavailable));
+    timelineMoreEl.disabled = timelineLoading;
+
+    if (timelineError) {
+      timelineStatusEl.textContent = '读取时间线失败：' + timelineError;
+      timelineStatusEl.classList.remove('hidden');
+      timelineStatusEl.classList.add('error');
+    } else if (timelineUnavailable) {
+      timelineStatusEl.textContent = timelineReason || '暂无时间线';
+      timelineStatusEl.classList.remove('hidden');
+    } else if (timelineLoading && !timelineItems.length) {
+      timelineStatusEl.textContent = '正在读取时间线…';
+      timelineStatusEl.classList.remove('hidden');
     }
-    document.getElementById('font-dec').disabled = appearance.fontSize <= fontSizeMin;
-    document.getElementById('font-inc').disabled = appearance.fontSize >= fontSizeMax;
-    if (term) {
-      term.options.fontSize = appearance.fontSize;
-      term.options.cursorBlink = appearance.cursorBlink;
-      term.options.fontFamily = stacks.term;
-      term.options.theme = themes[appearance.theme];
-      scheduleFit(0);
+
+    if (!timelineItems.length) {
+      if (!timelineUnavailable) {
+        timelineItemsEl.appendChild(make('p', 'timeline-empty', '暂无时间线。Prompt Box 发送的内容会出现在这里。'));
+      }
+    } else {
+      const frag = document.createDocumentFragment();
+      for (const item of timelineItems) frag.appendChild(renderItem(item));
+      timelineItemsEl.appendChild(frag);
+    }
+
+    if (options.prepend) {
+      const delta = timelineEl.scrollHeight - oldHeight;
+      timelineEl.scrollTop = oldTop + delta;
+    } else if (nearBottom || !oldHeight) {
+      requestAnimationFrame(() => { timelineEl.scrollTop = timelineEl.scrollHeight; });
+    } else {
+      // Replacing the list resets scrollTop in most browsers; keep the reader
+      // where they were when a background refresh lands.
+      timelineEl.scrollTop = oldTop;
     }
   }
 
-  function setAppearance(patch) {
-    appearance = Object.assign({}, appearance, patch);
-    saveAppearance();
-    applyAppearance();
-  }
+  timelineMoreEl.addEventListener('click', () => loadTimeline(true));
 
-  function openSettings() {
-    settingsEl.classList.remove('hidden');
-    settingsBackdrop.classList.remove('hidden');
-  }
-
-  function closeSettings() {
-    settingsEl.classList.add('hidden');
-    settingsBackdrop.classList.add('hidden');
-  }
-
-  function openMenu() {
-    menuPop.classList.remove('hidden');
-    settingsBtn.setAttribute('aria-expanded', 'true');
-  }
-
-  function closeMenu() {
-    menuPop.classList.add('hidden');
-    settingsBtn.setAttribute('aria-expanded', 'false');
-  }
-
-  settingsBtn.addEventListener('click', () => {
-    if (menuPop.classList.contains('hidden')) openMenu();
-    else closeMenu();
-  });
-
-  // The font item opens the appearance sheet for theme, family, size and
-  // cursor blink; the menu closes first so the sheet is not covered. The
-  // click must not bubble to the document handler, which would close the
-  // sheet right after opening it.
-  menuAppearance.addEventListener('click', (ev) => {
-    ev.stopPropagation();
-    closeMenu();
-    openSettings();
-  });
-
-  for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
-    b.addEventListener('click', () => setAppearance({ theme: b.dataset.themeChoice }));
-  }
-
-  for (const b of settingsEl.querySelectorAll('[data-font-choice]')) {
-    b.addEventListener('click', () => setAppearance({ fontFamily: b.dataset.fontChoice }));
-  }
-
-  document.getElementById('font-dec').addEventListener('click', () => {
-    setAppearance({ fontSize: Math.max(fontSizeMin, appearance.fontSize - 1) });
-  });
-
-  document.getElementById('font-inc').addEventListener('click', () => {
-    setAppearance({ fontSize: Math.min(fontSizeMax, appearance.fontSize + 1) });
-  });
-
-  cursorBlinkEl.addEventListener('change', () => {
-    setAppearance({ cursorBlink: cursorBlinkEl.checked });
-  });
-
-  // The backdrop covers the page on narrow screens, so a tap anywhere outside
-  // the sheet closes it. Wide screens hide the backdrop and use this instead.
-  settingsBackdrop.addEventListener('click', closeSettings);
-
-  document.addEventListener('click', (ev) => {
-    if (!menuPop.classList.contains('hidden')) {
-      if (ev.target.closest('.dropdown')) return;
-      closeMenu();
+  function renderItem(item) {
+    switch (item.kind) {
+      case 'message': return renderMessage(item);
+      case 'thinking': return renderThinking(item);
+      case 'tool': return renderTool(item);
+      case 'notice': return renderNotice(item);
+      default: return make('div', 'notice info', item.text || '');
     }
-    if (settingsEl.classList.contains('hidden')) return;
-    if (settingsEl.contains(ev.target)) return;
-    closeSettings();
+  }
+
+  function renderMessage(item) {
+    const art = make('article', 'msg ' + (item.role === 'user' ? 'user' : 'assistant'));
+    const head = make('div', 'msg-head');
+    head.appendChild(make('span', 'msg-author', item.role === 'user' ? '你' : 'Claude'));
+    if (item.timestamp) head.appendChild(make('time', 'msg-time', formatTimestamp(item.timestamp)));
+    art.appendChild(head);
+    art.appendChild(markdownBlock(item.text || ''));
+    return art;
+  }
+
+  function applyDetailsState(details, key, defaultOpen, stateMap) {
+    details.dataset.key = key;
+    const known = stateMap.get(key);
+    details.open = known === undefined ? defaultOpen : known;
+    details.addEventListener('toggle', () => stateMap.set(key, details.open));
+  }
+
+  function renderThinking(item) {
+    const details = make('details', 'thinking');
+    applyDetailsState(details, 'thinking:' + itemKey(item), false, thinkingOpenState);
+    const summary = make('summary', 'thinking-head');
+    summary.appendChild(make('span', 'thinking-label', '思考'));
+    const chars = (item.text || '').length;
+    if (chars) summary.appendChild(make('span', 'thinking-size', chars + ' 字'));
+    details.appendChild(summary);
+    details.appendChild(make('div', 'thinking-body', item.text || ''));
+    return details;
+  }
+
+  function renderNotice(item) {
+    const isError = item.level === 'error';
+    const notice = make('div', 'notice ' + (isError ? 'error' : 'info'));
+    notice.appendChild(make('span', 'notice-mark', isError ? '!' : 'i'));
+    notice.appendChild(make('span', 'notice-text', item.text || ''));
+    return notice;
+  }
+
+  function toolIcon(name) {
+    switch (name) {
+      case 'Bash': return '$';
+      case 'Edit': return '±';
+      case 'Write': return '+';
+      case 'Read': return '≡';
+      case 'Grep': return '⌕';
+      case 'Glob': return '*';
+      case 'Agent':
+      case 'Task': return '◈';
+      case 'TodoWrite': return '☑';
+      case 'ExitPlanMode': return '▤';
+      default: return '·';
+    }
+  }
+
+  function inputOf(item) {
+    return item.input && typeof item.input === 'object' && !Array.isArray(item.input) ? item.input : {};
+  }
+
+  function firstLine(text) {
+    return String(text || '').split('\n')[0];
+  }
+
+  function toolBrief(item) {
+    const input = inputOf(item);
+    switch (item.name) {
+      case 'Bash':
+        return input.description || firstLine(input.command);
+      case 'Edit':
+        return basename(input.file_path || (item.diff && item.diff.filePath));
+      case 'Write':
+        return basename(input.file_path || (item.diff && item.diff.filePath));
+      case 'Read':
+        return basename(input.file_path);
+      case 'Grep':
+        return input.pattern || '';
+      case 'Glob':
+        return input.pattern || '';
+      case 'Agent':
+      case 'Task':
+        return (item.agent && item.agent.description) || input.description || input.subagent_type || '';
+      case 'TodoWrite': {
+        const todos = item.todos || [];
+        const done = todos.filter((t) => t.status === 'completed').length;
+        return todos.length ? done + '/' + todos.length + ' 完成' : '';
+      }
+      case 'ExitPlanMode':
+        return '计划';
+      default:
+        return '';
+    }
+  }
+
+  function permissionLabel(p) {
+    if (!p) return '';
+    const label = p.decision === 'reject' ? '已拒绝' : '已允许';
+    return p.source ? label + ' · ' + p.source : label;
+  }
+
+  function renderTool(item) {
+    // Errors and any permission decision need to be seen; thinking and
+    // ordinary tool calls stay collapsed.
+    const p = item.permission;
+    const notablePermission = !!p;
+    const openByDefault = item.status === 'error' ||
+      notablePermission || item.name === 'ExitPlanMode' || !!item.plan;
+    const details = make('details', 'tool-card tool-' + String(item.name || 'unknown').toLowerCase());
+    applyDetailsState(details, 'tool:' + itemKey(item), openByDefault, toolOpenState);
+
+    const summary = make('summary', 'tool-summary');
+    summary.appendChild(make('span', 'tool-ico', toolIcon(item.name)));
+    summary.appendChild(make('span', 'tool-name', item.name || '工具'));
+    summary.appendChild(make('span', 'tool-brief', toolBrief(item)));
+    const badges = make('span', 'tool-badges');
+    if (item.permission) {
+      const bad = item.permission.decision === 'reject';
+      badges.appendChild(make('span', 'pill ' + (bad ? 'perm-bad' : 'perm-ok'), permissionLabel(item.permission)));
+    }
+    if (item.status === 'running') {
+      badges.appendChild(make('span', 'pill running', '运行中'));
+    } else if (item.status === 'error') {
+      badges.appendChild(make('span', 'pill bad', '失败'));
+    } else {
+      badges.appendChild(make('span', 'pill ok', '完成'));
+    }
+    summary.appendChild(badges);
+    details.appendChild(summary);
+
+    const body = make('div', 'tool-body');
+    if (item.plan) {
+      body.appendChild(section('计划', markdownBlock(item.plan)));
+    }
+    const inputNode = renderToolInput(item);
+    if (inputNode) body.appendChild(inputNode);
+    if (item.diff) body.appendChild(renderDiff(item.diff));
+    if (item.todos && item.todos.length) body.appendChild(renderTodos(item.todos));
+    if (item.agent) body.appendChild(renderAgent(item.agent));
+    if (item.result) {
+      body.appendChild(preBlock('结果', item.result));
+    } else if (item.status === 'running') {
+      body.appendChild(make('p', 'tool-note', '运行中…'));
+    }
+    if (item.truncated) body.appendChild(make('p', 'tool-note', '内容已截断。'));
+    details.appendChild(body);
+    return details;
+  }
+
+  function section(label, node) {
+    const wrap = make('div', 'tool-section');
+    wrap.appendChild(make('div', 'section-label', label));
+    wrap.appendChild(node);
+    return wrap;
+  }
+
+  function preText(text) {
+    const pre = make('pre', 'tool-result');
+    pre.textContent = text;
+    return pre;
+  }
+
+  function preBlock(label, text) {
+    const wrap = make('div', 'tool-section');
+    wrap.appendChild(make('div', 'section-label', label));
+    wrap.appendChild(preText(text));
+    return wrap;
+  }
+
+  function prettyJSON(value) {
+    try {
+      return JSON.stringify(value, null, 2);
+    } catch (e) {
+      return String(value);
+    }
+  }
+
+  function renderToolInput(item) {
+    const input = inputOf(item);
+    switch (item.name) {
+      case 'Bash': {
+        const wrap = make('div', 'tool-section');
+        wrap.appendChild(make('div', 'section-label', '命令'));
+        if (input.description) wrap.appendChild(make('p', 'tool-desc', input.description));
+        wrap.appendChild(preText(input.command || ''));
+        return wrap;
+      }
+      case 'Edit':
+      case 'Write': {
+        const wrap = make('div', 'tool-section');
+        wrap.appendChild(make('div', 'section-label', '文件'));
+        wrap.appendChild(make('p', 'file-path', input.file_path || (item.diff && item.diff.filePath) || ''));
+        if (item.diff) return wrap;
+        if (item.name === 'Write' && input.content !== undefined) {
+          wrap.appendChild(preText(input.content));
+          return wrap;
+        }
+        if (input.old_string !== undefined) {
+          wrap.appendChild(make('p', 'tool-desc', '旧内容'));
+          wrap.appendChild(preText(input.old_string));
+          wrap.appendChild(make('p', 'tool-desc', '新内容'));
+          wrap.appendChild(preText(input.new_string || ''));
+        }
+        return wrap;
+      }
+      case 'TodoWrite':
+      case 'ExitPlanMode':
+      case 'Agent':
+      case 'Task':
+        return null;
+      default:
+        return preBlock('参数', prettyJSON(input));
+    }
+  }
+
+  function renderDiff(diff) {
+    const wrap = make('div', 'tool-section diff');
+    const label = diff.filePath ? '差异 · ' + diff.filePath : '差异';
+    wrap.appendChild(make('div', 'section-label', label));
+    for (const h of diff.hunks || []) {
+      wrap.appendChild(make('div', 'hunk-head',
+        '@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@'));
+      const lines = make('div', 'diff-lines');
+      for (const line of h.lines || []) {
+        const cls = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : 'ctx';
+        lines.appendChild(make('div', 'diff-line ' + cls, line));
+      }
+      wrap.appendChild(lines);
+    }
+    if (diff.truncated) wrap.appendChild(make('p', 'tool-note', '差异已截断。'));
+    return wrap;
+  }
+
+  function renderTodos(todos) {
+    const list = make('ul', 'todos');
+    for (const t of todos) {
+      const status = t.status || 'pending';
+      const li = make('li', 'todo ' + status);
+      li.appendChild(make('span', 'todo-mark', status === 'completed' ? '✓' : status === 'in_progress' ? '•' : '○'));
+      const body = make('div', 'todo-body');
+      body.appendChild(make('span', 'todo-content', t.content || ''));
+      if (t.activeForm && status === 'in_progress') body.appendChild(make('span', 'todo-active', t.activeForm));
+      li.appendChild(body);
+      list.appendChild(li);
+    }
+    return list;
+  }
+
+  function renderAgent(agent) {
+    const wrap = make('div', 'tool-section agent');
+    const meta = [];
+    if (agent.subagentType) meta.push(agent.subagentType);
+    if (agent.model) meta.push(agent.model);
+    if (agent.agentId) meta.push('agent ' + agent.agentId);
+    if (agent.status) meta.push(agent.status);
+    if (agent.async) meta.push('async');
+    if (meta.length) wrap.appendChild(make('div', 'agent-meta', meta.join(' · ')));
+    if (agent.description) wrap.appendChild(make('p', 'agent-desc', agent.description));
+    if (agent.prompt) wrap.appendChild(preBlock('提示', agent.prompt));
+    return wrap;
+  }
+
+  // ---------- prompt box ----------
+
+  function autoGrowPrompt() {
+    promptInput.style.height = 'auto';
+    promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
+  }
+
+  promptInput.addEventListener('input', autoGrowPrompt);
+  promptInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      sendPrompt();
+    }
+  });
+  promptForm.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    sendPrompt();
   });
 
-  // ---------- terminal ----------
+  let sendingPrompt = false;
+
+  async function sendPrompt() {
+    if (!currentId || sendingPrompt) return;
+    const text = promptInput.value;
+    if (!text.trim()) return;
+    const id = currentId;
+    sendingPrompt = true;
+    promptSend.disabled = true;
+    promptError.textContent = '';
+    try {
+      await api('/api/sessions/' + encodeURIComponent(id) + '/input', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: encodeText(text + '\r') })
+      });
+      if (currentId === id) {
+        promptInput.value = '';
+        drafts.delete(id);
+        autoGrowPrompt();
+      }
+      // The Transcript is written asynchronously; catch it after the TUI has
+      // echoed the prompt and the model has started answering.
+      setTimeout(() => {
+        if (currentId === id && !timelineOlderLoaded) loadTimeline(false);
+      }, 800);
+      setTimeout(() => {
+        if (currentId === id && !timelineOlderLoaded) loadTimeline(false);
+      }, 2400);
+    } catch (err) {
+      if (!handleAuthError(err)) promptError.textContent = err.message;
+    } finally {
+      sendingPrompt = false;
+      promptSend.disabled = false;
+      if (currentId === id) promptInput.focus();
+    }
+  }
+
+  // ---------- terminal adapter ----------
+
+  const fontFamilies = ['jetbrains', 'system', 'cascadia', 'noto'];
+
+  function createTerminalAdapter(container) {
+    return window.TerminalPane.create(container, {
+      appearance: appearance,
+      onData: (data) => sendInput(consumeCtrlLatch(data)),
+      onResize: () => scheduleFit(150)
+    });
+  }
 
   function ensureTerm() {
-    if (term) return;
-    term = new Terminal({
-      fontFamily: fontStacks[appearance.fontFamily].term,
-      fontSize: appearance.fontSize,
-      cursorBlink: appearance.cursorBlink,
-      scrollback: 5000,
-      theme: themes[appearance.theme]
-    });
-    fitAddon = new FitAddon.FitAddon();
-    term.loadAddon(fitAddon);
-    term.open(termEl);
+    if (termAdapter) return termAdapter;
+    termAdapter = createTerminalAdapter(termEl);
+    return termAdapter;
+  }
 
-    term.onData((data) => {
-      sendInput(consumeCtrlLatch(data));
-    });
-
-    if ('ResizeObserver' in window) {
-      new ResizeObserver(() => scheduleFit(150)).observe(termEl);
-    } else {
-      window.addEventListener('resize', () => scheduleFit(150));
+  function bufferBytes(bytes) {
+    pendingBytes.push(bytes);
+    pendingBytesSize += bytes.length;
+    while (pendingBytesSize > 2 * 1024 * 1024 && pendingBytes.length > 1) {
+      pendingBytesSize -= pendingBytes[0].length;
+      pendingBytes.shift();
     }
   }
 
-  function sendInput(text) {
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: 'input', data: encodeText(text) }));
-    }
+  function feedPending() {
+    if (!termAdapter) return;
+    for (const chunk of pendingBytes) termAdapter.feed(chunk);
+    pendingBytes = [];
+    pendingBytesSize = 0;
   }
 
   function scheduleFit(delay) {
@@ -801,24 +1326,20 @@
 
   function doFit() {
     fitTimer = null;
-    if (!term || !fitAddon || termEl.offsetWidth === 0) return;
-    try {
-      fitAddon.fit();
-    } catch (e) {
-      return;
-    }
-    if (term.cols !== lastCols || term.rows !== lastRows) {
-      lastCols = term.cols;
-      lastRows = term.rows;
+    if (!termAdapter || !terminalOpen) return;
+    const size = termAdapter.fit();
+    if (!size) return;
+    if (size.cols !== lastCols || size.rows !== lastRows) {
+      lastCols = size.cols;
+      lastRows = size.rows;
       if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'resize', cols: lastCols, rows: lastRows }));
+        socket.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
       }
     }
   }
 
   // ---------- key bar ----------
 
-  // The bytes each key sends, exactly as a hardware keyboard would.
   const keyBytes = {
     esc: '\x1b',
     tab: '\t',
@@ -845,20 +1366,15 @@
     keybar.classList.toggle('enabled', on);
   }
 
-  // Ctrl combos: pressing Ctrl once latches it for the next character
-  // typed on the system keyboard (or key bar) and then releases. Pressing it
-  // a second time cancels. The mapping mirrors a terminal's Ctrl+<key>.
   function ctrlByteFor(ch) {
     const code = ch.charCodeAt(0);
-    if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(code - 0x60); // a-z
-    if (code >= 0x41 && code <= 0x5a) return String.fromCharCode(code - 0x40); // A-Z
+    if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(code - 0x60);
+    if (code >= 0x41 && code <= 0x5a) return String.fromCharCode(code - 0x40);
     if (code === 0x20) return '\x00';
-    if (code === 0x3f) return '\x7f'; // Ctrl-?
+    if (code === 0x3f) return '\x7f';
     return null;
   }
 
-  // A latched Ctrl only applies to plain characters; special keys release it
-  // untouched, so Ctrl followed by an arrow is just an arrow.
   function consumeCtrlLatch(text) {
     if (ctrlLatch.getAttribute('aria-pressed') !== 'true') return text;
     if (text.length !== 1 || /[\x00-\x1f]/.test(text)) {
@@ -870,8 +1386,6 @@
     return b === null ? text : b;
   }
 
-  // Tapping a key must not move focus off the terminal: on a phone that would
-  // close the system keyboard the user is typing on.
   keybar.addEventListener('pointerdown', (ev) => {
     if (ev.target.closest('button')) ev.preventDefault();
   });
@@ -889,7 +1403,33 @@
     sendInput(consumeCtrlLatch(bytes));
   });
 
+  // Terminal search.
+  termSearch.addEventListener('input', () => {
+    if (termAdapter) termAdapter.search(termSearch.value, 1);
+  });
+  termSearch.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (termAdapter) termAdapter.search(termSearch.value, ev.shiftKey ? -1 : 1);
+    } else if (ev.key === 'Escape') {
+      termSearch.value = '';
+      if (termAdapter) termAdapter.search('', 1);
+    }
+  });
+  termSearchPrev.addEventListener('click', () => {
+    if (termAdapter) termAdapter.search(termSearch.value, -1);
+  });
+  termSearchNext.addEventListener('click', () => {
+    if (termAdapter) termAdapter.search(termSearch.value, 1);
+  });
+
   // ---------- websocket ----------
+
+  function sendInput(text) {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'input', data: encodeText(text) }));
+    }
+  }
 
   function connect(id) {
     disconnect();
@@ -904,14 +1444,7 @@
       if (socket !== ws) return;
       reconnectAttempt = 0;
       setConn('已连接', 'ok');
-      // Send the size right away. Replaying at the wrong size draws the old
-      // screen with wrong line wrapping until the next resize.
-      doFit();
-      if (socket === ws && ws.readyState === WebSocket.OPEN && term) {
-        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-        lastCols = term.cols;
-        lastRows = term.rows;
-      }
+      if (terminalOpen) doFit();
     };
 
     ws.onmessage = (ev) => {
@@ -967,66 +1500,131 @@
 
   function handleFrame(msg) {
     switch (msg.type) {
-      case 'scrollback':
-        if (!term) return;
-        if (inReplay) {
-          term.reset();
-          inReplay = false;
+      case 'scrollback': {
+        const bytes = b64decode(msg.data);
+        if (termAdapter) {
+          termAdapter.reset();
+          termAdapter.feed(bytes);
+          pendingBytes = [];
+          pendingBytesSize = 0;
+          if (terminalOpen) termAdapter.scrollToBottom();
+        } else {
+          pendingBytes = [bytes];
+          pendingBytesSize = bytes.length;
         }
-        term.write(b64decode(msg.data));
-        break;
-      case 'output':
-        if (!term) return;
         inReplay = false;
-        enqueueWrite(b64decode(msg.data));
         break;
+      }
+      case 'output': {
+        const bytes = b64decode(msg.data);
+        inReplay = false;
+        if (termAdapter) termAdapter.feed(bytes);
+        else bufferBytes(bytes);
+        break;
+      }
       case 'exit':
         setConn('会话已退出', 'bad');
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
         }
-        if (term) term.write('\r\n\x1b[31m[会话已退出]\x1b[0m\r\n');
+        if (termAdapter) termAdapter.feed(new TextEncoder().encode('\r\n[会话已退出]\r\n'));
         setKeybarEnabled(false);
-        currentId = null;
         refreshSessions();
+        if (currentId && !timelineOlderLoaded) loadTimeline(false);
         break;
       default:
         break;
     }
   }
 
-  let pendingWrites = [];
-  let rafPending = null;
+  // ---------- appearance ----------
 
-  function enqueueWrite(bytes) {
-    pendingWrites.push(bytes);
-    if (rafPending === null) {
-      rafPending = requestAnimationFrame(flushWrites);
+  const settingsKey = 'cms.appearance.v1';
+  const fontSizeMin = 12;
+  const fontSizeMax = 28;
+  let appearance = loadAppearance();
+
+  function loadAppearance() {
+    const defaults = { theme: 'dark', fontSize: 14, cursorBlink: true, fontFamily: 'jetbrains' };
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(settingsKey)) || {};
+    } catch (e) { /* storage unavailable or corrupt: use defaults */ }
+    const fontSize = Number(saved.fontSize);
+    return {
+      theme: saved.theme === 'light' ? 'light' : 'dark',
+      fontSize: Number.isInteger(fontSize) && fontSize >= fontSizeMin && fontSize <= fontSizeMax
+        ? fontSize : defaults.fontSize,
+      cursorBlink: saved.cursorBlink !== false,
+      fontFamily: fontFamilies.indexOf(saved.fontFamily) >= 0
+        ? saved.fontFamily : defaults.fontFamily
+    };
+  }
+
+  function saveAppearance() {
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(appearance));
+    } catch (e) { /* private mode or full storage: settings last for this page only */ }
+  }
+
+  function applyAppearance() {
+    document.documentElement.dataset.theme = appearance.theme;
+    fontSizeEl.textContent = String(appearance.fontSize);
+    cursorBlinkEl.checked = appearance.cursorBlink;
+    for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
+      b.setAttribute('aria-pressed', b.dataset.themeChoice === appearance.theme ? 'true' : 'false');
+    }
+    for (const b of settingsEl.querySelectorAll('[data-font-choice]')) {
+      b.setAttribute('aria-pressed', b.dataset.fontChoice === appearance.fontFamily ? 'true' : 'false');
+    }
+    document.getElementById('font-dec').disabled = appearance.fontSize <= fontSizeMin;
+    document.getElementById('font-inc').disabled = appearance.fontSize >= fontSizeMax;
+    if (termAdapter) {
+      termAdapter.setAppearance(appearance);
+      scheduleFit(0);
     }
   }
 
-  function flushWrites() {
-    rafPending = null;
-    const chunks = pendingWrites;
-    pendingWrites = [];
-    for (const chunk of chunks) term.write(chunk);
+  function setAppearance(patch) {
+    appearance = Object.assign({}, appearance, patch);
+    saveAppearance();
+    applyAppearance();
   }
+
+  function openSettings() {
+    settingsEl.classList.remove('hidden');
+    settingsBackdrop.classList.remove('hidden');
+  }
+
+  function closeSettings() {
+    settingsEl.classList.add('hidden');
+    settingsBackdrop.classList.add('hidden');
+  }
+
+  for (const b of settingsEl.querySelectorAll('[data-theme-choice]')) {
+    b.addEventListener('click', () => setAppearance({ theme: b.dataset.themeChoice }));
+  }
+  for (const b of settingsEl.querySelectorAll('[data-font-choice]')) {
+    b.addEventListener('click', () => setAppearance({ fontFamily: b.dataset.fontChoice }));
+  }
+  document.getElementById('font-dec').addEventListener('click', () => {
+    setAppearance({ fontSize: Math.max(fontSizeMin, appearance.fontSize - 1) });
+  });
+  document.getElementById('font-inc').addEventListener('click', () => {
+    setAppearance({ fontSize: Math.min(fontSizeMax, appearance.fontSize + 1) });
+  });
+  cursorBlinkEl.addEventListener('change', () => {
+    setAppearance({ cursorBlink: cursorBlinkEl.checked });
+  });
+  settingsBackdrop.addEventListener('click', closeSettings);
 
   // ---------- viewport ----------
-
-  // Keep the view on the last line when the keyboard opens, the drawer closes
-  // or the font changes, so the prompt is never pushed off screen.
-  function scrollToBottom() {
-    if (term && term.buffer && term.buffer.active) {
-      term.scrollToBottom();
-    }
-  }
 
   if ('visualViewport' in window) {
     window.visualViewport.addEventListener('resize', () => {
       scheduleFit(100);
-      scrollToBottom();
+      if (terminalOpen && termAdapter) termAdapter.scrollToBottom();
     });
   }
 
@@ -1044,6 +1642,6 @@
   // ---------- boot ----------
 
   applyAppearance();
-  showDashboard();
+  showOverview();
   boot();
 })();

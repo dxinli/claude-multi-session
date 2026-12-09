@@ -15,6 +15,7 @@ import (
 
 	"github.com/dxinli/claude-multi-session/internal/claude"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
+	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
 
 const (
@@ -55,6 +56,9 @@ type Options struct {
 	// PaneCommand builds the tmux pane command for a new Session. When nil the
 	// real claude command is used.
 	PaneCommand func(*Session) string
+	// ProjectsDir is where Claude Code writes transcripts. It defaults to
+	// ~/.claude/projects; tests point it at fixture directories.
+	ProjectsDir string
 }
 
 // Manager owns all Sessions and their metadata.
@@ -96,6 +100,9 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 	if opts.StateDir == "" {
 		return nil, errors.New("缺少状态目录")
+	}
+	if opts.ProjectsDir == "" {
+		opts.ProjectsDir = transcript.DefaultProjectsDir()
 	}
 	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
 		return nil, err
@@ -345,6 +352,24 @@ func (m *Manager) Get(id string) (*Session, bool) {
 	defer m.mu.Unlock()
 	s, ok := m.sessions[id]
 	return s, ok
+}
+
+// Timeline reads a Session's Transcript and returns one render-ready page.
+// A missing transcript is not an error: the page gets an unavailable Timeline
+// with a reason. Only an unknown Session returns ErrNotFound.
+func (m *Manager) Timeline(id string, limit int, before int64) (transcript.Timeline, error) {
+	s, ok := m.Get(id)
+	if !ok {
+		return transcript.Timeline{}, ErrNotFound
+	}
+	meta := s.Meta()
+	return transcript.Build(transcript.Options{
+		ProjectsDir: m.opts.ProjectsDir,
+		Cwd:         meta.Cwd,
+		SessionID:   meta.ClaudeSessionID,
+		Limit:       limit,
+		Before:      before,
+	}), nil
 }
 
 // StartMaintenance starts the periodic pruning of expired exited Sessions, so a
