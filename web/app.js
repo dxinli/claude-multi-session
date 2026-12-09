@@ -131,6 +131,9 @@
   let lastRows = 0;
   let reconnectAttempt = 0;
   let reconnectTimer = null;
+  // attachEnded stops the reconnect loop after the server reports the Session
+  // exited. A new selection or a restart calls connect() and clears it.
+  let attachEnded = false;
   let fitTimer = null;
   let pollTimer = null;
   let claudePath = '';
@@ -891,7 +894,9 @@
     btnResume.classList.add('hidden');
     sessionRename.classList.remove('hidden');
     sessionClose.classList.remove('hidden');
-    sessionRestart.classList.toggle('hidden', s.state !== 'exited' || s.adopted);
+    // adopted is omitted from the JSON when false, so force a boolean:
+    // toggle(token, undefined) flips the class on every header refresh.
+    sessionRestart.classList.toggle('hidden', s.state !== 'exited' || !!s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
 promptForm.classList.remove('hidden');
     observedNoteEl.classList.add('hidden');
@@ -2180,6 +2185,7 @@ hooksHintEl.classList.add('hidden');
 
   function connect(id) {
     disconnect();
+    attachEnded = false;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const url = proto + '://' + location.host + '/api/ws?session=' + encodeURIComponent(id);
     const ws = new WebSocket(url);
@@ -2229,7 +2235,7 @@ hooksHintEl.classList.add('hidden');
   }
 
   function scheduleReconnect(id) {
-    if (currentId !== id || reconnectTimer) return;
+    if (currentId !== id || reconnectTimer || attachEnded) return;
     const delay = Math.min(30000, 1000 * Math.pow(2, reconnectAttempt));
     reconnectAttempt++;
     setConn('重连中（' + Math.round(delay / 1000) + ' 秒）', 'wait');
@@ -2270,6 +2276,7 @@ hooksHintEl.classList.add('hidden');
         break;
       }
       case 'exit':
+        attachEnded = true;
         setConn('会话已退出', 'bad');
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);
