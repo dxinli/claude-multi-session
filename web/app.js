@@ -12,6 +12,7 @@
   const loginError = el('login-error');
 
   const sidebar = el('sidebar');
+  const workspaceEl = document.querySelector('.workspace');
   const scrim = el('scrim');
   const btnCloseSidebar = el('btn-close-sidebar');
   const btnNew = el('btn-new');
@@ -223,6 +224,15 @@
   // layout sizes are browser-local, like the appearance settings.
   const layoutKey = 'cms.layout.v1';
   let layout = loadLayout();
+  // Sidebar UI state is browser-local: whether the whole panel is collapsed,
+  // which project groups are collapsed, and which show every session instead
+  // of the newest three.
+  const sidebarHiddenKey = 'cms.sidebar.v1';
+  const collapsedGroupsKey = 'cms.collapsedGroups.v1';
+  const expandedGroupsKey = 'cms.expandedGroups.v1';
+  let sidebarHidden = loadStoredBool(sidebarHiddenKey);
+  let collapsedGroups = loadStoredSet(collapsedGroupsKey);
+  let expandedGroups = loadStoredSet(expandedGroupsKey);
   // liveItems are hook-derived entries (a tool call in flight, a submitted
   // prompt) rendered on top of the Transcript. The API also returns its own
   // liveItems snapshot; the two are merged and deduped by tool_use_id/text.
@@ -589,20 +599,26 @@
     return Array.from(groups.entries())
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([cwd, items]) => [cwd, items.sort((a, b) => {
-        // Managed Sessions come first; within each kind, name/time order keeps
-        // the tree stable across the 5-second refresh.
+        // Newest activity first, so "show 3" really means the latest three.
+        // A tie keeps managed Sessions ahead of observed ones, then name order
+        // keeps the tree stable across the 5-second refresh.
+        const at = Date.parse(a.updatedAt || '') || 0;
+        const bt = Date.parse(b.updatedAt || '') || 0;
+        if (at !== bt) return bt - at;
         if (a.kind !== b.kind) return a.kind === 'managed' ? -1 : 1;
-        if (a.kind === 'observed') {
-          const byTime = Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || '');
-          if (byTime) return byTime;
-        }
         return a.name.localeCompare(b.name);
       })]);
   }
 
+  // SIDEBAR_INITIAL_ROWS is how many sessions a project lists before "more".
+  // Search ignores it and the collapse state so a query can always find an old
+  // session without expanding every group by hand.
+  const SIDEBAR_INITIAL_ROWS = 3;
+
   function renderSidebar() {
     sessionGroups.textContent = '';
     const q = sessionQuery.trim().toLowerCase();
+    const searching = !!q;
     const entries = allEntries().filter((e) =>
       !q || e.name.toLowerCase().includes(q) || (e.cwd || '').toLowerCase().includes(q));
     if (!entries.length) {
@@ -611,19 +627,56 @@
       sessionGroups.appendChild(empty);
     } else {
       for (const [cwd, list] of groupSessions(entries)) {
+        const collapsed = !searching && collapsedGroups.has(cwd);
+        const expanded = expandedGroups.has(cwd) || searching;
+        const shown = expanded ? list : list.slice(0, SIDEBAR_INITIAL_ROWS);
+        const hiddenCount = list.length - shown.length;
+
         const group = make('div', 'cwd-group');
-        const head = make('div', 'cwd-head');
+        const head = make('button', 'cwd-head');
+        head.type = 'button';
         head.title = cwd;
+        head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        head.appendChild(make('span', 'cwd-chevron' + (collapsed ? ' collapsed' : ''), '›'));
         head.appendChild(makeAvatar(cwd));
         head.appendChild(make('span', 'cwd-name', basename(cwd)));
         head.appendChild(make('span', 'cwd-count', String(list.length)));
+        head.addEventListener('click', () => {
+          if (collapsedGroups.has(cwd)) collapsedGroups.delete(cwd);
+          else collapsedGroups.add(cwd);
+          saveStoredSet(collapsedGroupsKey, collapsedGroups);
+          renderSidebar();
+        });
         group.appendChild(head);
 
-        const ul = make('ul', 'session-rows');
-        for (const e of list) {
-          ul.appendChild(e.kind === 'managed' ? renderSessionRow(e.session) : renderObservedRow(e.session));
+        if (!collapsed) {
+          const ul = make('ul', 'session-rows');
+          for (const e of shown) {
+            ul.appendChild(e.kind === 'managed' ? renderSessionRow(e.session) : renderObservedRow(e.session));
+          }
+          group.appendChild(ul);
+          if (hiddenCount > 0) {
+            const more = make('button', 'cwd-more', '还有 ' + hiddenCount + ' 个 · 显示更多');
+            more.type = 'button';
+            more.title = '展开这个项目的全部会话';
+            more.addEventListener('click', () => {
+              expandedGroups.add(cwd);
+              saveStoredSet(expandedGroupsKey, expandedGroups);
+              renderSidebar();
+            });
+            group.appendChild(more);
+          } else if (!searching && expanded && list.length > SIDEBAR_INITIAL_ROWS) {
+            const less = make('button', 'cwd-more', '收起');
+            less.type = 'button';
+            less.title = '只显示最近 ' + SIDEBAR_INITIAL_ROWS + ' 个会话';
+            less.addEventListener('click', () => {
+              expandedGroups.delete(cwd);
+              saveStoredSet(expandedGroupsKey, expandedGroups);
+              renderSidebar();
+            });
+            group.appendChild(less);
+          }
         }
-        group.appendChild(ul);
         sessionGroups.appendChild(group);
       }
     }
@@ -1303,17 +1356,16 @@ hooksHintEl.classList.add('hidden');
   function openDrawer() {
     sidebar.classList.add('open');
     scrim.classList.add('show');
+    applySidebarVisibility();
   }
 
   function closeDrawer() {
     sidebar.classList.remove('open');
     scrim.classList.remove('show');
+    applySidebarVisibility();
   }
 
-  btnMenu.addEventListener('click', () => {
-    if (sidebar.classList.contains('open')) closeDrawer();
-    else openDrawer();
-  });
+  btnMenu.addEventListener('click', toggleSidebar);
   btnCloseSidebar.addEventListener('click', closeDrawer);
   scrim.addEventListener('click', closeDrawer);
 
@@ -1367,6 +1419,16 @@ hooksHintEl.classList.add('hidden');
   });
 
   document.addEventListener('keydown', (ev) => {
+    // Ctrl+B / Cmd+B mirrors claude-code-ui's sidebar toggle. It works on the
+    // overview and in a session, but not while typing in the prompt or a form.
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === 'b') {
+      const tag = (ev.target && ev.target.tagName) || '';
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        ev.preventDefault();
+        toggleSidebar();
+        return;
+      }
+    }
     if (ev.key !== 'Escape') return;
     if (!commandPop.classList.contains('hidden')) {
       hideCommandPopup();
@@ -2977,6 +3039,54 @@ hooksHintEl.classList.add('hidden');
     }
   }
 
+  function loadStoredBool(key) {
+    try { return localStorage.getItem(key) === '1'; } catch (e) { return false; }
+  }
+
+  function loadStoredSet(key) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      return new Set(Array.isArray(saved) ? saved.filter((x) => typeof x === 'string') : []);
+    } catch (e) {
+      return new Set();
+    }
+  }
+
+  function saveStoredBool(key, value) {
+    try { localStorage.setItem(key, value ? '1' : '0'); } catch (e) { /* browser storage unavailable */ }
+  }
+
+  function saveStoredSet(key, value) {
+    try { localStorage.setItem(key, JSON.stringify([...value])); } catch (e) { /* browser storage unavailable */ }
+  }
+
+  // applySidebarVisibility hides the panel only on desktop widths. On narrow
+  // screens the sidebar is the fixed drawer, so the saved desktop preference
+  // must not hide it permanently.
+  function applySidebarVisibility() {
+    const desktop = window.innerWidth > 1023;
+    if (workspaceEl) workspaceEl.classList.toggle('sidebar-hidden', desktop && sidebarHidden);
+    if (btnMenu) {
+      const expanded = desktop ? !sidebarHidden : sidebar.classList.contains('open');
+      btnMenu.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      btnMenu.title = desktop
+        ? (sidebarHidden ? '展开会话列表' : '收起会话列表')
+        : '会话列表';
+    }
+  }
+
+  function toggleSidebar() {
+    if (window.innerWidth <= 1023) {
+      if (sidebar.classList.contains('open')) closeDrawer();
+      else openDrawer();
+      return;
+    }
+    sidebarHidden = !sidebarHidden;
+    saveStoredBool(sidebarHiddenKey, sidebarHidden);
+    applySidebarVisibility();
+    scheduleFit(0);
+  }
+
   function saveLayout() {
     try {
       localStorage.setItem(layoutKey, JSON.stringify(layout));
@@ -3803,6 +3913,7 @@ hooksHintEl.classList.add('hidden');
 
   window.addEventListener('resize', () => {
     applyLayout();
+    applySidebarVisibility();
     scheduleFit(150);
     if (window.innerWidth > 720) closeDrawer();
   });
@@ -3816,6 +3927,7 @@ hooksHintEl.classList.add('hidden');
   // ---------- boot ----------
 
   applyAppearance();
+  applySidebarVisibility();
   showOverview();
   boot();
 })();
