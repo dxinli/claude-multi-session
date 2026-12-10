@@ -101,6 +101,7 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("GET /api/sessions/{id}/file", s.auth(http.HandlerFunc(s.handleFile)))
 	s.mux.Handle("GET /api/sessions/{id}/commands", s.auth(http.HandlerFunc(s.handleCommands)))
 	s.mux.Handle("POST /api/sessions/{id}/input", s.auth(http.HandlerFunc(s.handleInput)))
+	s.mux.Handle("POST /api/sessions/{id}/uploads", s.auth(http.HandlerFunc(s.handleUpload)))
 	s.mux.Handle("GET /api/permissions", s.auth(http.HandlerFunc(s.handleListPermissions)))
 	s.mux.Handle("POST /api/permissions/{id}", s.auth(http.HandlerFunc(s.handlePermissionDecision)))
 	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
