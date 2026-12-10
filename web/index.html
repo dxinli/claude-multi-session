@@ -268,7 +268,6 @@
                   </div>
                 </div>
 
-                <p id="hooks-hint" class="hooks-hint hidden"></p>
                 <section id="permission-shelf" class="permission-shelf hidden" aria-label="权限请求">
                   <div id="permission-cards" class="permission-cards"></div>
                   <p id="permission-note" class="permission-note hidden" role="status"></p>
@@ -299,7 +298,7 @@
                   <textarea id="prompt-input" rows="1" placeholder="Ask Claude…（Enter 发送，Shift+Enter 换行，/ 查看命令）" title="Enter 发送，Shift+Enter 换行，/ 查看命令" aria-label="Prompt（Enter 发送，Shift+Enter 换行，/ 查看命令）"></textarea>
                   <div class="composer-bar">
                     <button type="button" id="chip-mode" class="chip" title="切换权限模式（和终端里的 Shift+Tab 相同）"><span class="chip-dot"></span><span id="chip-mode-label">Ask</span> <span class="chev">⌄</span></button>
-                    <button type="button" id="chip-model" class="chip" title="在终端中打开模型选择器"><span class="chip-star">✳</span><span id="chip-model-label">模型</span> <span class="chev">⌄</span></button>
+                    <button type="button" id="chip-model" class="chip" title="在终端中打开 /model 选择器"><span class="chip-star">✳</span><span id="chip-model-label">模型</span> <span class="chev">⌄</span></button>
                     <span class="composer-spacer"></span>
                     <button type="button" id="ctx-meter" class="ctx-meter" title="最近一次请求的上下文 token；点击在终端打开 /context">—</button>
                     <button id="prompt-send" type="submit" class="send" title="发送" aria-label="发送">
@@ -350,10 +349,11 @@
           <label class="field">
             <span>权限模式</span>
             <select id="nm-mode">
-              <option value="manual">Ask（每步确认）</option>
-              <option value="acceptEdits">Auto（自动接受编辑）</option>
-              <option value="plan">Plan（只规划，不改文件）</option>
-              <option value="dontAsk">Dont ask（不再询问）</option>
+              <option value="manual">Ask before edits（每步确认）</option>
+              <option value="acceptEdits">Edit automatically（自动接受编辑）</option>
+              <option value="plan">Plan mode（只规划，不改文件）</option>
+              <option value="auto">Auto mode（分类器）</option>
+              <option value="dontAsk">Don't ask（拒绝未批准）</option>
             </select>
           </label>
           <label class="field">

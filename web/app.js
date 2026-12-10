@@ -93,7 +93,6 @@
   const chatAvatar = el('chat-avatar');
 
   const sessionView = el('session-view');
-  const hooksHintEl = el('hooks-hint');
   const permissionShelf = el('permission-shelf');
   const permissionCardsEl = el('permission-cards');
   const permissionNoteEl = el('permission-note');
@@ -190,6 +189,10 @@
   let commandIndex = 0;
   // composerMeta mirrors the newest values the transcript reported.
   let composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
+  // tuiPickerOpen marks a native TUI selector opened from the Composer (the
+  // model chip). The terminal owns the keyboard while it is open so arrows and
+  // Enter drive the picker; Enter/Escape hand focus back to the Composer.
+  let tuiPickerOpen = false;
 
   // Sidebar UI state is browser-local: whether the whole panel is collapsed,
   // which project groups are collapsed, and which show every session instead
@@ -872,29 +875,8 @@
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || !!s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
     promptForm.classList.remove('hidden');
-    renderHooksHint(s);
     renderPermissions();
     updateDocumentTitle();
-  }
-
-  // renderHooksHint explains why realtime events may be missing. Hooks do not
-  // run before the workspace trust dialog is accepted, and a Session started
-  // before hooks were configured has no settings to run. The untrusted case is
-  // explained by the permission shelf instead, which also names approval cards.
-  function renderHooksHint(s) {
-    if (!s || s.state === 'exited' || s.adopted) {
-      hooksHintEl.classList.add('hidden');
-      hooksHintEl.textContent = '';
-      return;
-    }
-    let text = '';
-    if (s.trusted === false) {
-      text = '';
-    } else if (!s.hooksActive) {
-      text = '等待 hooks 事件；若一直没有，重启会话后生效。';
-    }
-    hooksHintEl.textContent = text;
-    hooksHintEl.classList.toggle('hidden', !text);
   }
 
   // ---------- views ----------
@@ -999,6 +981,7 @@
     commandMatches = [];
     commandIndex = 0;
     composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
+    tuiPickerOpen = false;
     permissionCards = [];
     resolvedPermissionIDs = new Set();
     clearPermissionNote();
@@ -1127,7 +1110,6 @@
     sessionView.classList.add('terminal-mode');
     applyComposerCover();
     terminalLabel.textContent = 'shell';
-    renderHooksHint(null);
     permissionCards = [];
     clearPermissionNote();
     renderPermissions();
@@ -1391,7 +1373,20 @@
       closeSettings();
       return;
     }
-    if (currentKind && currentView !== 'tasks') showEmptyState();
+    // The task board owns Escape for its own dialogs; a session selected
+    // before switching boards must not be deselected here.
+    if (currentView === 'tasks') return;
+    // Escape is the TUI's interrupt key. Forward it to the managed Session
+    // instead of leaving the view: clearing the workspace from under a focused
+    // Composer looked like closing the tab. A shell has nothing to interrupt,
+    // so Escape there simply does nothing.
+    if (currentKind === 'managed') {
+      ev.preventDefault();
+      tuiPickerOpen = false;
+      sendInput('\x1b');
+    } else if (currentKind === 'terminal') {
+      ev.preventDefault();
+    }
   });
 
   // ---------- new session ----------
@@ -1795,9 +1790,9 @@
   function modeLabel(mode) {
     const m = String(mode || '').toLowerCase();
     if (m === 'plan') return 'Plan';
-    if (m === 'acceptedits') return 'Auto';
-    if (m === 'auto') return 'Auto·分类';
-    if (m === 'dontask') return 'Dont ask';
+    if (m === 'acceptedits') return 'Edits';
+    if (m === 'auto') return 'Auto';
+    if (m === 'dontask') return "Don't ask";
     if (m.indexOf('bypass') >= 0) return 'Bypass';
     return 'Ask';
   }
@@ -1817,11 +1812,15 @@
 
   function updateComposerMeta(tl) {
     if (tl) {
+      // A pending transcript is the normal state right after /clear or a
+      // fresh conversation: it has no model, mode or window yet. Keep the
+      // values that still describe the running TUI, but let the cleared token
+      // count fall to zero.
       composerMeta = {
-        model: tl.model || '',
-        permissionMode: tl.permissionMode || '',
+        model: tl.model || composerMeta.model,
+        permissionMode: tl.permissionMode || composerMeta.permissionMode,
         contextTokens: tl.contextTokens || 0,
-        contextWindow: tl.contextWindow || 0
+        contextWindow: tl.contextWindow || composerMeta.contextWindow
       };
     }
     if (chipModeLabel) {
@@ -1849,7 +1848,7 @@
     ctxMeter.textContent = '';
     const tokens = composerMeta.contextTokens || 0;
     const windowSize = composerMeta.contextWindow || 0;
-    if (!tokens) {
+    if (!tokens && !windowSize) {
       ctxMeter.textContent = '—';
       ctxMeter.title = '还没有上下文用量。点击在终端打开 /context';
       return;
@@ -1921,38 +1920,25 @@
   function openModeMenu() {
     const current = currentModeKey();
     openChipMenu(chipMode, [
-      { label: 'Ask（每步确认）', active: current === 'manual', run: () => setPermissionMode('manual') },
-      { label: 'Auto（自动接受编辑）', active: current === 'acceptEdits', run: () => setPermissionMode('acceptEdits') },
-      { label: 'Plan（只规划，不改文件）', active: current === 'plan', run: () => setPermissionMode('plan') },
-      { label: 'Auto（分类器）', active: current === 'auto', run: () => setPermissionMode('auto') }
+      { label: 'Ask before edits（每步确认）', active: current === 'manual', run: () => setPermissionMode('manual') },
+      { label: 'Edit automatically（自动接受编辑）', active: current === 'acceptEdits', run: () => setPermissionMode('acceptEdits') },
+      { label: 'Plan mode（只规划，不改文件）', active: current === 'plan', run: () => setPermissionMode('plan') },
+      { label: 'Auto mode（分类器）', active: current === 'auto', run: () => setPermissionMode('auto') }
     ]);
   }
 
-  function openModelMenu() {
-    const current = composerMeta.model || '';
-    const items = [
-      { label: 'Default（claude 默认）', value: '' },
-      { label: 'Fable', value: 'fable' },
-      { label: 'Opus', value: 'opus' },
-      { label: 'Sonnet', value: 'sonnet' },
-      { label: 'Haiku', value: 'haiku' }
-    ];
-    const rows = items.map((item) => ({
-      label: item.label,
-      active: current === item.value || (item.value === '' && !current),
-      run: () => setModel(item.value)
-    }));
-    rows.push({
-      label: '自定义…',
-      active: false,
-      run: () => {
-        const value = window.prompt('模型别名或完整名称（留空取消）', current);
-        if (value === null) return;
-        const trimmed = value.trim();
-        if (trimmed && trimmed !== current) setModel(trimmed);
-      }
-    });
-    openChipMenu(chipModel, rows);
+  // The model chip opens Claude Code's own /model selector: its list follows
+  // the current environment (custom endpoints and aliases included), so a
+  // hardcoded web menu can never match it.
+  async function openModelPicker() {
+    if (!currentId) return;
+    tuiPickerOpen = true;
+    if (!(await sendRaw('/model\r'))) {
+      tuiPickerOpen = false;
+      return;
+    }
+    // The native selector reads arrow keys and Enter from the terminal.
+    focusTerminal();
   }
 
   // refreshComposerFromServer reads the newest transcript values without
@@ -1993,21 +1979,6 @@
       }
     } finally {
       chipMode.disabled = false;
-    }
-  }
-
-  // setModel asks the TUI to switch models with its documented
-  // `/model <name>` form, then re-reads the transcript.
-  async function setModel(target) {
-    const id = currentId;
-    if (!id) return;
-    chipModel.disabled = true;
-    try {
-      if (!(await sendRaw('/model ' + (target || 'default') + '\r'))) return;
-      await sleep(900);
-      await refreshComposerFromServer(id);
-    } finally {
-      chipModel.disabled = false;
     }
   }
 
@@ -2192,8 +2163,7 @@
   if (chipModel) {
     chipModel.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      if (!currentId) return;
-      openModelMenu();
+      openModelPicker();
     });
   }
   if (ctxMeter) {
@@ -2386,6 +2356,7 @@
       }
       if (ev.key === 'Escape') {
         ev.preventDefault();
+        ev.stopPropagation();
         hideCommandPopup();
         return;
       }
@@ -2511,7 +2482,11 @@
   function createTerminalAdapter(container) {
     return window.TerminalPane.create(container, {
       appearance: appearance,
-      onData: (data) => sendInput(consumeCtrlLatch(data)),
+      onData: (data) => {
+        const bytes = consumeCtrlLatch(data);
+        noteTuiPickerInput(bytes);
+        sendInput(bytes);
+      },
       onResize: () => scheduleFit(150)
     });
   }
@@ -2635,7 +2610,9 @@
     ev.preventDefault();
     const bytes = keyBytes[btn.dataset.key];
     if (!bytes) return;
-    sendInput(consumeCtrlLatch(bytes));
+    const sent = consumeCtrlLatch(bytes);
+    noteTuiPickerInput(sent);
+    sendInput(sent);
   });
 
   // Terminal search.
@@ -2647,6 +2624,8 @@
       ev.preventDefault();
       if (termAdapter) termAdapter.search(termSearch.value, ev.shiftKey ? -1 : 1);
     } else if (ev.key === 'Escape') {
+      // Clearing the search must not also interrupt the Session in the TUI.
+      ev.stopPropagation();
       termSearch.value = '';
       if (termAdapter) termAdapter.search('', 1);
     }
@@ -2708,9 +2687,13 @@
   btnCopyTerm.addEventListener('click', copyTerminalText);
 
   // With the TUI input covered, clicking the terminal must not move keyboard
-  // focus into the hidden input; the composer stays the input.
+  // focus into the hidden input; the composer stays the input. A native TUI
+  // selector opened from the Composer is the exception: it needs the terminal's
+  // arrow keys until Enter or Escape closes it.
   termEl.addEventListener('click', () => {
-    if (sessionView.classList.contains('composer-overlay')) promptInput.focus();
+    if (!sessionView.classList.contains('composer-overlay')) return;
+    if (tuiPickerOpen) focusTerminal();
+    else promptInput.focus();
   });
 
   btnTuiInput.addEventListener('click', () => {
@@ -2728,6 +2711,19 @@
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: 'input', data: encodeText(text) }));
     }
+  }
+
+  // noteTuiPickerInput watches input aimed at a native TUI selector. Enter,
+  // a lone Escape and the model picker's session-only shortcut close it; the
+  // browser keyboard then goes back to the Composer instead of the hidden TUI
+  // input. Arrow keys start with ESC too, so only a standalone ESC counts.
+  function noteTuiPickerInput(text) {
+    if (!tuiPickerOpen) return;
+    if (text !== '\x1b' && text.indexOf('\r') < 0 && text !== 's') return;
+    tuiPickerOpen = false;
+    setTimeout(() => {
+      if (currentKind === 'managed') promptInput.focus();
+    }, 0);
   }
 
   function connect(kind, id) {
@@ -2937,6 +2933,11 @@
         currentSession.activity = s ? s.activity : currentSession.activity;
         currentSession.hooksActive = true;
         updateHeader(currentSession);
+      }
+      // /clear switched the conversation to a new transcript: read it now so
+      // the context meter drops without waiting for the 5-second poll.
+      if (msg.event && msg.event.hook_event_name === 'SessionStart' && msg.event.source === 'clear') {
+        refreshComposerFromServer(sid);
       }
     }
 
