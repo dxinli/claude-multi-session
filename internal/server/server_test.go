@@ -171,7 +171,10 @@ func newTestEnvWithPane(t *testing.T, claudePath string, pane func(*session.Sess
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, mgr, webFS, logger, termMgr)
+	srv, err := New(cfg, mgr, webFS, logger, termMgr)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	// Hook settings need the real listener address; the httptest port is only
@@ -888,7 +891,11 @@ func TestSessionListSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(New(env.cfg, reloaded, webFS, logger).Handler())
+	restarted, err := New(env.cfg, reloaded, webFS, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(restarted.Handler())
 	t.Cleanup(ts.Close)
 	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/sessions", nil)
 	if err != nil {
@@ -1122,7 +1129,10 @@ func (e *testEnv) recycleService(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(e.cfg, mgr, webFS, logger)
+	srv, err := New(e.cfg, mgr, webFS, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	mgr.SetHookBaseURL(ts.URL)
