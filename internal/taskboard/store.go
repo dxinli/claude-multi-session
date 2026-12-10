@@ -476,12 +476,9 @@ func (s *Store) CreateTask(ctx context.Context, in TaskInput) (Task, error) {
 	if projectID == "" {
 		return Task{}, invalid("必须指定项目")
 	}
-	title, err := cleanText(in.Title, 200, "标题")
+	title, err := cleanTitle(in.Title)
 	if err != nil {
 		return Task{}, err
-	}
-	if title == "" {
-		return Task{}, invalid("标题不能为空")
 	}
 	description, err := cleanText(in.Description, 200000, "描述")
 	if err != nil {
@@ -603,12 +600,9 @@ func (s *Store) UpdateTask(ctx context.Context, id string, version int, patch Ta
 	changed := false
 	var statusFrom, statusTo, priorityFrom, priorityTo, assigneeFrom, assigneeTo string
 	if patch.Title != nil {
-		title, err := cleanText(*patch.Title, 200, "标题")
+		title, err := cleanTitle(*patch.Title)
 		if err != nil {
 			return Task{}, err
-		}
-		if title == "" {
-			return Task{}, invalid("标题不能为空")
 		}
 		if title != next.Title {
 			next.Title = title
@@ -1173,6 +1167,20 @@ func currentVersion(ctx context.Context, tx *sql.Tx, id string) (int, error) {
 		return 0, err
 	}
 	return version, nil
+}
+
+func cleanTitle(s string) (string, error) {
+	s, err := cleanText(s, 200, "标题")
+	if err != nil {
+		return "", err
+	}
+	if s == "" {
+		return "", invalid("标题不能为空")
+	}
+	if strings.ContainsAny(s, "\r\n\x00") {
+		return "", invalid("标题不能包含换行或 NUL")
+	}
+	return s, nil
 }
 
 func cleanText(s string, max int, field string) (string, error) {

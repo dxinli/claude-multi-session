@@ -355,3 +355,14 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 		t.Fatalf("task after reopen = %+v", got)
 	}
 }
+
+func TestTaskTitleRejectsNewline(t *testing.T) {
+	s := newStore(t)
+	p := newProject(t, s, "x", "TST")
+	if _, err := s.CreateTask(context.Background(), TaskInput{
+		ProjectID: p.ID,
+		Title:     "第一行\n第二行",
+	}); err == nil {
+		t.Fatal("expected newline in title to be rejected")
+	}
+}
