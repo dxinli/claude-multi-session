@@ -59,9 +59,18 @@
 
     // Copy the terminal's own selection instead of sending ^C to the PTY.
     // Ctrl+C without a selection stays the shell/TUI interrupt; Ctrl+Shift+C
-    // and Cmd+C are always copy, like a native terminal.
+    // and Cmd+C are always copy, like a native terminal. Ctrl+Enter / Cmd+Enter
+    // becomes Ctrl+J, the Claude TUI's newline key: the browser's Enter byte
+    // would otherwise submit the prompt.
     term.attachCustomKeyEventHandler((ev) => {
-      if (ev.type !== 'keydown' || ev.altKey) return true;
+      if (ev.type !== 'keydown') return true;
+      if (options.ctrlEnterNewline && ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) &&
+          !ev.altKey && !ev.shiftKey) {
+        ev.preventDefault();
+        if (options.onData) options.onData('\n');
+        return false;
+      }
+      if (ev.altKey) return true;
       const mod = ev.ctrlKey || ev.metaKey;
       const key = (ev.key || '').toLowerCase();
       if (mod && key === 'c' && (ev.shiftKey || ev.metaKey || term.hasSelection())) {
