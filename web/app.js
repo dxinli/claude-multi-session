@@ -94,6 +94,9 @@
   const promptInput = el('prompt-input');
   const promptSend = el('prompt-send');
   const promptError = el('prompt-error');
+  const btnAttach = el('btn-attach');
+  const imageInput = el('image-input');
+  const attachmentsEl = el('attachments');
 
   const terminalPane = el('terminal-pane');
   const termEl = el('terminal');
@@ -182,6 +185,13 @@
   let resolvedPermissionIDs = new Set();
 
   const drafts = new Map();
+
+  // Image attachments are uploaded as soon as they are chosen; the prompt only
+  // carries their absolute paths. The preview URL is local to this page.
+  const allowedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+  const maxImageBytes = 10 << 20;
+  let attachments = [];
+  let attachmentSeq = 0;
 
   // ---------- helpers ----------
 
@@ -823,6 +833,8 @@
     resolvedPermissionIDs = new Set();
     clearPermissionNote();
     hideCommandPopup();
+    clearAttachments();
+    promptError.textContent = '';
     updateComposerMeta();
     updateComposerFoot();
     renderPermissions();
@@ -1877,6 +1889,112 @@
 
   // ---------- prompt box ----------
 
+  function attachmentId() {
+    attachmentSeq += 1;
+    return 'a' + attachmentSeq;
+  }
+
+  function updateSendState() {
+    promptSend.disabled = sendingPrompt || attachments.some((a) => a.status !== 'ready');
+  }
+
+  function renderAttachments() {
+    attachmentsEl.textContent = '';
+    const show = attachments.length > 0;
+    attachmentsEl.classList.toggle('hidden', !show);
+    if (show) {
+      for (const a of attachments) {
+        const chip = make('div', 'attachment');
+        const img = document.createElement('img');
+        img.src = a.previewUrl;
+        img.alt = '';
+        chip.appendChild(img);
+        const meta = make('div', 'attachment-meta');
+        meta.appendChild(make('span', 'attachment-name', a.name || 'image'));
+        const state = make('span', 'attachment-state' + (a.status === 'error' ? ' error' : ''),
+          a.status === 'uploading' ? '上传中…'
+            : a.status === 'error' ? (a.error || '上传失败') : '已就绪');
+        meta.appendChild(state);
+        chip.appendChild(meta);
+        const rm = make('button', 'attachment-remove', '×');
+        rm.type = 'button';
+        rm.title = '移除图片';
+        rm.addEventListener('click', () => removeAttachment(a.id));
+        chip.appendChild(rm);
+        attachmentsEl.appendChild(chip);
+      }
+    }
+    updateSendState();
+  }
+
+  function clearAttachments() {
+    for (const a of attachments) {
+      if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    }
+    attachments = [];
+    renderAttachments();
+  }
+
+  function removeAttachment(id) {
+    const a = attachments.find((x) => x.id === id);
+    if (a && a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+    attachments = attachments.filter((x) => x.id !== id);
+    renderAttachments();
+  }
+
+  function addImageFiles(files) {
+    if (!currentId) return;
+    const sessionId = currentId;
+    for (const file of files) {
+      if (attachments.length >= 6) {
+        promptError.textContent = '一次最多添加 6 张图片';
+        break;
+      }
+      if (!allowedImageTypes.has(file.type)) {
+        promptError.textContent = '只接受 PNG、JPEG、GIF 或 WebP 图片';
+        continue;
+      }
+      if (file.size > maxImageBytes) {
+        promptError.textContent = '图片超过 10 MiB';
+        continue;
+      }
+      const item = {
+        id: attachmentId(),
+        name: file.name || 'image',
+        previewUrl: URL.createObjectURL(file),
+        status: 'uploading',
+        path: '',
+        error: ''
+      };
+      attachments.push(item);
+      renderAttachments();
+      uploadAttachment(sessionId, file, item);
+    }
+  }
+
+  async function uploadAttachment(sessionId, file, item) {
+    const form = new FormData();
+    form.append('file', file, file.name || 'image');
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(sessionId) + '/uploads', {
+        method: 'POST',
+        body: form
+      });
+      if (currentId !== sessionId) return;
+      item.path = res.path;
+      item.name = res.name || item.name;
+      item.mime = res.mime;
+      item.status = 'ready';
+      renderAttachments();
+    } catch (err) {
+      if (currentId !== sessionId) return;
+      item.status = 'error';
+      item.error = err.message || '上传失败';
+      if (!handleAuthError(err)) promptError.textContent = '图片上传失败：' + item.error;
+      renderAttachments();
+    }
+  }
+
   function autoGrowPrompt() {
     promptInput.style.height = 'auto';
     promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
@@ -1923,27 +2041,75 @@
     sendPrompt();
   });
 
+  btnAttach.addEventListener('click', () => imageInput.click());
+  imageInput.addEventListener('change', () => {
+    addImageFiles(Array.from(imageInput.files || []));
+    imageInput.value = '';
+  });
+  promptInput.addEventListener('paste', (ev) => {
+    const files = Array.from((ev.clipboardData && ev.clipboardData.files) || [])
+      .filter((f) => f.type.startsWith('image/'));
+    if (!files.length) return;
+    ev.preventDefault();
+    addImageFiles(files);
+  });
+  promptForm.addEventListener('dragover', (ev) => {
+    const types = (ev.dataTransfer && ev.dataTransfer.types) || [];
+    if (Array.from(types).indexOf('Files') < 0) return;
+    ev.preventDefault();
+    promptForm.classList.add('dragover');
+  });
+  promptForm.addEventListener('dragleave', () => promptForm.classList.remove('dragover'));
+  promptForm.addEventListener('drop', (ev) => {
+    const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
+    if (!files.length) return;
+    ev.preventDefault();
+    promptForm.classList.remove('dragover');
+    addImageFiles(files);
+  });
+
   let sendingPrompt = false;
 
   async function sendPrompt() {
     if (!currentId || sendingPrompt) return;
-    const text = promptInput.value;
+    if (attachments.some((a) => a.status === 'uploading')) {
+      promptError.textContent = '图片还在上传，请稍候';
+      return;
+    }
+    if (attachments.some((a) => a.status === 'error')) {
+      promptError.textContent = '请先移除上传失败的图片';
+      return;
+    }
+    const paths = attachments.filter((a) => a.status === 'ready' && a.path).map((a) => a.path);
+    let text = promptInput.value;
+    if (paths.length) {
+      const block = '[图片附件]\n' + paths.join('\n');
+      text = text.trim()
+        ? text.replace(/\s+$/, '') + '\n\n' + block
+        : '请查看附件图片。\n\n' + block;
+    }
     if (!text.trim()) return;
     const id = currentId;
     sendingPrompt = true;
-    promptSend.disabled = true;
+    updateSendState();
     promptError.textContent = '';
     hideCommandPopup();
+    // Bracketed paste keeps a multi-line prompt (including the attachment
+    // block) as one paste; a bare newline would submit each line separately.
+    const payload = text.indexOf('\n') >= 0
+      ? '\x1b[200~' + text + '\x1b[201~' + '\r'
+      : text + '\r';
     try {
       await api('/api/sessions/' + encodeURIComponent(id) + '/input', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: encodeText(text + '\r') })
+        body: JSON.stringify({ data: encodeText(payload) })
       });
       if (currentId === id) {
         promptInput.value = '';
         drafts.delete(id);
         autoGrowPrompt();
+        clearAttachments();
       }
       // The Transcript is written asynchronously; catch it after the TUI has
       // echoed the prompt and the model has started answering.
@@ -1962,7 +2128,7 @@
       if (!handleAuthError(err)) promptError.textContent = err.message;
     } finally {
       sendingPrompt = false;
-      promptSend.disabled = false;
+      updateSendState();
       if (currentId === id) promptInput.focus();
     }
   }
