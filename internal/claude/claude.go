@@ -45,6 +45,16 @@ func isExecutable(path string) bool {
 	return st.Mode()&0o111 != 0
 }
 
+// LaunchOptions are the initial claude flags a new Session asks for. Both are
+// optional; empty means claude's own default.
+type LaunchOptions struct {
+	// PermissionMode is passed as --permission-mode (manual, acceptEdits, plan,
+	// auto, dontAsk or bypassPermissions).
+	PermissionMode string
+	// Model is passed as --model (an alias or a full model name).
+	Model string
+}
+
 // PaneCommand returns the tmux pane command that starts the claude TUI in the
 // working directory cwd. A new conversation is started with --session-id and the
 // given Claude Session ID; resume continues that conversation with --resume.
@@ -57,12 +67,25 @@ func isExecutable(path string) bool {
 // startup files, which is where Interactive Commands such as /ship come from.
 // --bare and --safe-mode are never used: they disable hooks (ADR-0006).
 func PaneCommand(path, sessionID, cwd string, resume bool, settingsPath string) string {
+	return PaneCommandWithOptions(path, sessionID, cwd, resume, settingsPath, LaunchOptions{})
+}
+
+// PaneCommandWithOptions is PaneCommand plus the initial --permission-mode and
+// --model flags chosen in the New Session dialog. They are persisted in the
+// Session metadata, so a restart starts with the same choices.
+func PaneCommandWithOptions(path, sessionID, cwd string, resume bool, settingsPath string, opts LaunchOptions) string {
 	flag := "--session-id "
 	if resume {
 		flag = "--resume "
 	}
 	inner := `cd ` + shell.Quote(cwd) + " && exec " + shell.Quote(path) +
 		" " + flag + shell.Quote(sessionID)
+	if opts.PermissionMode != "" {
+		inner += " --permission-mode " + shell.Quote(opts.PermissionMode)
+	}
+	if opts.Model != "" {
+		inner += " --model " + shell.Quote(opts.Model)
+	}
 	if settingsPath != "" {
 		inner += " --settings " + shell.Quote(settingsPath)
 	}

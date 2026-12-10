@@ -49,17 +49,22 @@ const (
 
 // Meta is the Session metadata. It is persisted in sessions.json.
 type Meta struct {
-	ID              string    `json:"id"`
-	Name            string    `json:"name"`
-	Cwd             string    `json:"cwd"`
-	Tool            string    `json:"tool"`
-	ClaudeSessionID string    `json:"claudeSessionId"`
-	Command         string    `json:"command,omitempty"`
-	CreatedAt       time.Time `json:"createdAt"`
-	Cols            int       `json:"cols"`
-	Rows            int       `json:"rows"`
-	ExitCode        *int      `json:"exitCode,omitempty"`
-	ExitedAt        time.Time `json:"exitedAt,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Cwd             string `json:"cwd"`
+	Tool            string `json:"tool"`
+	ClaudeSessionID string `json:"claudeSessionId"`
+	Command         string `json:"command,omitempty"`
+	// PermissionMode and Model are the initial claude flags chosen when the
+	// Session was created. They survive a restart, which starts claude with the
+	// same choices.
+	PermissionMode string    `json:"permissionMode,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	Cols           int       `json:"cols"`
+	Rows           int       `json:"rows"`
+	ExitCode       *int      `json:"exitCode,omitempty"`
+	ExitedAt       time.Time `json:"exitedAt,omitempty"`
 	// TmuxName is the tmux session name, set only for an adopted Session whose
 	// tmux session is not cms_<ID>. Normal Sessions derive it from ID.
 	TmuxName string `json:"tmuxName,omitempty"`
@@ -71,15 +76,17 @@ type Meta struct {
 
 // Info is the Session view returned by the HTTP API.
 type Info struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Cwd          string    `json:"cwd"`
-	State        State     `json:"state"`
-	CreatedAt    time.Time `json:"createdAt"`
-	LastOutputAt time.Time `json:"lastOutputAt"`
-	ExitCode     *int      `json:"exitCode,omitempty"`
-	Cols         int       `json:"cols"`
-	Rows         int       `json:"rows"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Cwd            string    `json:"cwd"`
+	PermissionMode string    `json:"permissionMode,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	State          State     `json:"state"`
+	CreatedAt      time.Time `json:"createdAt"`
+	LastOutputAt   time.Time `json:"lastOutputAt"`
+	ExitCode       *int      `json:"exitCode,omitempty"`
+	Cols           int       `json:"cols"`
+	Rows           int       `json:"rows"`
 	// ClaudeSessionID lets the page say whether a close can be resumed. It is
 	// empty for an adopted Session with no recoverable conversation.
 	ClaudeSessionID string `json:"claudeSessionId,omitempty"`
@@ -469,6 +476,8 @@ func (s *Session) Info() Info {
 		ID:              s.meta.ID,
 		Name:            s.meta.Name,
 		Cwd:             s.meta.Cwd,
+		PermissionMode:  s.meta.PermissionMode,
+		Model:           s.meta.Model,
 		State:           state,
 		CreatedAt:       s.meta.CreatedAt,
 		LastOutputAt:    s.last,

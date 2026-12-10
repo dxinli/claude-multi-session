@@ -203,7 +203,7 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | --- | --- | --- |
 | POST | `/api/login` | `{"token":"..."}` → 设置 cookie |
 | GET | `/api/sessions` | Session info 列表 |
-| POST | `/api/sessions` | `{"name?","cwd"}` → Session |
+| POST | `/api/sessions` | `{"name?","cwd","permissionMode?","model?"}` → Session；权限模式非法 400 |
 | PATCH | `/api/sessions/{id}` | `{"name"}` → Session；名字为空或已被未退出的 Session 占用时 400，不存在 404 |
 | POST | `/api/sessions/{id}/restart` | `{"resume":bool}`，省略按 `true` → Session；未退出 409，不存在 404 |
 | DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用；记录进入「最近关闭」 |
@@ -216,6 +216,7 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | GET | `/api/observed/{claudeSessionId}/timeline?limit=&before=` | 同一个 Timeline 视图模型；未知 ID 或 Transcript 已消失 404 |
 | POST | `/api/observed/{claudeSessionId}/resume` | `{"name?"}` → 新建托管 Session（201）；未知 ID 404，cwd 缺失/不可访问 400，重复接管 409 |
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
+| GET | `/api/fs?path=` | `{"path","parent?","entries":[{"name","path","isDir"}],"truncated?"}`：目录浏览器；只返回子目录，空 path 返回 roots；相对路径、非目录或不可读 400 |
 | GET | `/api/claude` | `{"version","path","error?"}`；版本不可用时仍为 200，带 `error` |
 | POST | `/api/claude/update` | 执行 `claude update`：成功 `{"output","version"}`，失败 500 带 `output` 与 `error`，并发 409 |
 | POST | `/api/hooks/{session}/{token}` | Claude hook 回调；只接受 loopback，token 常量时间比较。普通事件 → 204；`PermissionRequest` 阻塞到网页决定或超时，200 返回 `hookSpecificOutput.decision` 或空对象；未知会话 404，token 错 401，坏 payload 400，超过 1 MiB 413 |
@@ -224,7 +225,7 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | GET | `/api/events?session={id}` | hook 事件 WebSocket 升级；`session` 可省略，未知会话 404 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
-Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`claudeSessionId?`（用于判断关闭后能否恢复对话）、`adopted?`（`true` 表示收养会话且没有可恢复对话）、`trusted`、`activity?`（`running` / `needs_you` / `done`）、`hooksActive`。`trusted` 来自 Claude 配置里的 workspace trust；`activity` 与 `hooksActive` 只存在内存中，服务重启后从下一次事件重建。
+Session info：`id`、`name`、`cwd`、`permissionMode?`、`model?`（新建时选择的初始值，重启沿用）、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`claudeSessionId?`（用于判断关闭后能否恢复对话）、`adopted?`（`true` 表示收养会话且没有可恢复对话）、`trusted`、`activity?`（`running` / `needs_you` / `done`）、`hooksActive`。`trusted` 来自 Claude 配置里的 workspace trust；`activity` 与 `hooksActive` 只存在内存中，服务重启后从下一次事件重建。
 
 ### hooks 控制面与实时事件
 
@@ -328,7 +329,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - **工作区外壳**：标题栏 40px，会话标签（项目字母头像 + 名字 + 关闭）、`+`、主题/右栏/终端图标；左侧栏 288px；聊天卡片与右栏之间是 10px 的可拖拽分隔条（右栏宽度 320px 起，保存在本浏览器）；终端 dock 默认高 280px，顶部 9px 分隔条可拖拽（140px–72vh）。窄屏（<1024px）隐藏右栏，侧栏变抽屉，终端变全屏；手机保留 Key Bar。
 - **右栏（只读真实数据）**：`changes` / `files` / `graph` 都接后端，不再有示例数据。`changes` 读 `GET /api/sessions/{id}/git` 与 `/git/diff?path=`，显示分支、工作区 +/- 与逐文件 diff；`files` 读 `/files` 与 `/file?path=`，树中带状态字母，文件内容只读展示；`graph` 读 `/git/log?limit=`，用提交的 parents 在客户端计算 lane，显示 HEAD/本地/远端/tag refs、merge 曲线与“加载更多”。面板不提供提交/回滚/推送，因此不放这些按钮；工作目录不是 Git 仓库时显示原因而不是空表。
 
-- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** / **最近关闭** / **观察会话** 分组展示卡片。**最近关闭** 是显式关闭后保留 7 天的记录；tmux 已终止，卡片按是否有 **Claude Session ID** 提供「恢复对话」或「新对话」，另有「彻底删除」。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”；**Observed Session** 单独一组，标记“只读”。卡片显示状态点、名字、状态、**Working Directory**、最后输出/更新时间，托管卡片提供重启/新对话/重命名/关闭，观察卡片只提供“以 resume 继续”。手机单列。
+- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** / **最近关闭** / **观察会话** 分组展示卡片。**最近关闭** 是显式关闭后保留 7 天的记录；tmux 已终止，卡片按是否有 **Claude Session ID** 提供「恢复对话」或「新对话」，另有「彻底删除」。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”；**Observed Session** 单独一组，标记“只读”。卡片显示状态点、名字、状态、**Working Directory**、最后输出/更新时间，托管卡片提供重启/新对话/重命名/关闭，观察卡片只提供“以 resume 继续”。总览头部有「新建会话」按钮。手机单列。
 - **侧栏**：connected 状态、Focus（总览）、Projects 分组与搜索框。桌面宽度下标题栏按钮或 `Ctrl+B` 收起/展开整个侧栏，收起状态存本浏览器；手机收进带遮罩的抽屉，按钮打开抽屉。**Session** 与 **Observed Session** 按 **Working Directory** 分组，组头带可旋转箭头、项目字母头像、目录名与数量；点击组头折叠/展开，状态存本浏览器。同组内按最后活动时间倒序，默认只显示最近 3 个，其余用「还有 N 个 · 显示更多」展开；搜索时忽略折叠与 3 个上限，显示全部匹配项。观察行有“只读”标记且没有重命名/关闭动作；托管行保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与聊天头部的会话菜单里。
 - **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、权限结果与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
 - **Observed Session 视图**：只读 Timeline，不连接 Attach WebSocket，隐藏 composer、终端开关、右栏、权限货架以及重命名/重启/新对话/关闭。顶栏只保留“以 resume 继续”。确认框说明这会新建托管会话、不会接管原进程，并警告原 `claude` 进程可能仍在运行；`active` 时追加“最近仍有写入，风险更高”。接管成功后自动选中返回的新托管会话，观察条目在下一次刷新时消失。
@@ -339,7 +340,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - **Composer**：聊天卡片底部，只在托管会话显示。格式工具写入 Markdown（粗体/斜体/行内代码/链接/列表）；Ask 芯片显示 Transcript 报告的最新 `permissionMode`，点击向 **Attach PTY** 发送 Shift+Tab（和 TUI 相同）；模型芯片显示最近一次助手消息的模型，点击发送 `/model` 打开终端选择器；上下文芯片显示最近一次请求的输入 token（input + cache），点击发送 `/context`。输入 `/` 时弹出斜杠命令补全（内置命令 + 项目/用户 `.claude/commands` + `.claude/skills`），上下键选择、Enter/Tab 填入；命令仍经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 保持 TUI 行为。Enter 发送、Shift+Enter 换行；发送后短暂轮询 Transcript 与 Git 状态。
 - **Timeline 空态**：会话还没有写入 Transcript（claude 进程已启动但尚无第一条消息）时返回 `pending: true` 与友好文案，页面显示“还没有消息”并继续 5 秒轮询；不再把内部的“找不到 Transcript”当成错误。
 - **Terminal dock**：默认收起；标题栏的终端按钮展开（手机全屏覆盖）。dock 带 `terminal` 标签、`Terminal 1` 标签、搜索与关闭；本期只有一个 Attach PTY，不再显示不可用的 `Terminal 2`/`+`。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连，重新选中会话或重启时恢复。
-- 新建会话：侧栏「＋ 新建会话」或标题栏 `+` 展开表单，**Working Directory** 从 `GET /api/roots` 的候选生成快捷芯片，另有 datalist 候选与已用 cwd，直接输入绝对路径也可。
+- 新建会话：侧栏「＋ 新建会话」、标题栏 `+` 或总览「新建会话」打开弹窗。弹窗包含会话名、工作目录浏览器、权限模式与模型。目录浏览器参考 `claude-code-ui` 的 `OpenProjectDialog`：路径输入的最后一段过滤当前目录的子目录，点击目录进入下一层；输入完整路径并精确匹配某一项时直接选中它；roots 与已用 cwd 作为快捷入口。权限模式为 `manual` / `acceptEdits` / `plan` / `dontAsk`，模型为 Default / fable / opus / sonnet / haiku / 自定义。创建时把 `permissionMode` 与 `model` 传给后端，写成 `--permission-mode` / `--model` 并存入 metadata，重启沿用；创建成功后选中新会话。
 - **标题栏**：左侧会话标签（每页一个托管会话，可切换到已打开的观察会话）与 `+`；右侧主题切换、右栏开关、终端开关（设置入口已归并到侧栏，不再有齿轮菜单）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态、返回总览与会话菜单。连接状态在侧栏顶部。
 - **设置**：侧栏底部 Settings 打开一个弹层，包含外观（主题、终端字体族、字号 12–28、光标闪烁）、claude 版本与“更新 claude”按钮及其输出。外观设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
 - 手机：Timeline 单列；Prompt Box 固定在底部并避开安全区；抽屉可切换会话。终端底部 **Key Bar** 发送 Escape、Tab、Shift+Tab、Enter、四个方向键以及 Ctrl-C/D/L/R/U/A/E；`Ctrl` 可锁定一次。

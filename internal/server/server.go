@@ -107,6 +107,7 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("GET /api/permissions", s.auth(http.HandlerFunc(s.handleListPermissions)))
 	s.mux.Handle("POST /api/permissions/{id}", s.auth(http.HandlerFunc(s.handlePermissionDecision)))
 	s.mux.Handle("GET /api/roots", s.auth(http.HandlerFunc(s.handleRoots)))
+	s.mux.Handle("GET /api/fs", s.auth(http.HandlerFunc(s.handleFS)))
 	s.mux.Handle("GET /api/claude", s.auth(http.HandlerFunc(s.handleClaudeInfo)))
 	s.mux.Handle("POST /api/claude/update", s.auth(http.HandlerFunc(s.handleClaudeUpdate)))
 	s.mux.Handle("GET /api/ws", s.auth(http.HandlerFunc(s.handleWS)))
@@ -214,8 +215,10 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 type createSessionRequest struct {
-	Name string `json:"name"`
-	Cwd  string `json:"cwd"`
+	Name           string `json:"name"`
+	Cwd            string `json:"cwd"`
+	PermissionMode string `json:"permissionMode"`
+	Model          string `json:"model"`
 }
 
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +227,12 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请求格式错误")
 		return
 	}
-	sess, err := s.mgr.Create(r.Context(), req.Name, strings.TrimSpace(req.Cwd))
+	sess, err := s.mgr.CreateWithOptions(r.Context(), session.CreateOptions{
+		Name:           req.Name,
+		Cwd:            strings.TrimSpace(req.Cwd),
+		PermissionMode: req.PermissionMode,
+		Model:          req.Model,
+	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

@@ -154,13 +154,31 @@ func NewManager(opts Options) (*Manager, error) {
 	return m, nil
 }
 
+// CreateOptions are the page's choices for a new Session. PermissionMode and
+// Model are passed to claude at startup and kept in metadata for restarts.
+type CreateOptions struct {
+	Name           string
+	Cwd            string
+	PermissionMode string
+	Model          string
+}
+
 // Create validates cwd, picks a unique Session Name, and starts the Session.
 //
 // A new Session first tries the requested name, or the Working Directory's base
 // name, as-is; if that name belongs to a Session that has not exited, a numeric
 // suffix is added. Names of exited Sessions are reusable.
 func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error) {
-	return m.create(ctx, name, cwd, newID(), false)
+	return m.CreateWithOptions(ctx, CreateOptions{Name: name, Cwd: cwd})
+}
+
+// CreateWithOptions is Create with the initial permission mode and model from
+// the New Session dialog.
+func (m *Manager) CreateWithOptions(ctx context.Context, opts CreateOptions) (*Session, error) {
+	if err := validateLaunchOptions(opts.PermissionMode, opts.Model); err != nil {
+		return nil, err
+	}
+	return m.create(ctx, opts, newID(), false)
 }
 
 // CreateResumed creates a Managed Session that continues an existing Claude
@@ -168,14 +186,45 @@ func (m *Manager) Create(ctx context.Context, name, cwd string) (*Session, error
 // restart-with-resume continues it and a new conversation still gets a fresh
 // one. Name uniqueness is exactly Create's rule.
 func (m *Manager) CreateResumed(ctx context.Context, name, cwd, claudeSessionID string) (*Session, error) {
+	return m.CreateResumedWithOptions(ctx, CreateOptions{Name: name, Cwd: cwd}, claudeSessionID)
+}
+
+// CreateResumedWithOptions is CreateResumed with startup options.
+func (m *Manager) CreateResumedWithOptions(ctx context.Context, opts CreateOptions, claudeSessionID string) (*Session, error) {
 	if strings.TrimSpace(claudeSessionID) == "" {
 		return nil, errors.New("缺少 Claude Session ID")
 	}
-	return m.create(ctx, name, cwd, claudeSessionID, true)
+	if err := validateLaunchOptions(opts.PermissionMode, opts.Model); err != nil {
+		return nil, err
+	}
+	return m.create(ctx, opts, claudeSessionID, true)
 }
 
-// create is the shared implementation of Create and CreateResumed.
-func (m *Manager) create(ctx context.Context, name, cwd, claudeSessionID string, resume bool) (*Session, error) {
+// validateLaunchOptions rejects values the TUI cannot accept. The permission
+// names are the ones claude documents for --permission-mode; "default" is an
+// alias for "manual" kept for older callers.
+func validateLaunchOptions(mode, model string) error {
+	switch mode {
+	case "", "manual", "default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions":
+	default:
+		return fmt.Errorf("未知权限模式: %s", mode)
+	}
+	if strings.ContainsAny(model, "\r\n\x00") {
+		return errors.New("模型名不能包含换行或 NUL")
+	}
+	if len(model) > 200 {
+		return errors.New("模型名过长")
+	}
+	return nil
+}
+
+// create is the shared implementation of the Create variants.
+func (m *Manager) create(ctx context.Context, opts CreateOptions, claudeSessionID string, resume bool) (*Session, error) {
+	name, cwd := opts.Name, opts.Cwd
+	mode := opts.PermissionMode
+	if mode == "default" {
+		mode = "manual"
+	}
 	if strings.TrimSpace(cwd) == "" {
 		return nil, errors.New("必须指定工作目录")
 	}
@@ -232,6 +281,8 @@ func (m *Manager) create(ctx context.Context, name, cwd, claudeSessionID string,
 		Cwd:             abs,
 		Tool:            "claude",
 		ClaudeSessionID: claudeSessionID,
+		PermissionMode:  mode,
+		Model:           strings.TrimSpace(opts.Model),
 		CreatedAt:       now,
 		Cols:            m.opts.Cols,
 		Rows:            m.opts.Rows,

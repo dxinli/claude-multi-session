@@ -345,6 +345,9 @@ func (m *Manager) paneCommand(s *Session) string {
 	s.mu.Lock()
 	resume := s.resume
 	settingsPath := s.settingsPath
+	sessionID := s.meta.ClaudeSessionID
+	cwd := s.meta.Cwd
+	launch := claude.LaunchOptions{PermissionMode: s.meta.PermissionMode, Model: s.meta.Model}
 	s.mu.Unlock()
-	return claude.PaneCommand(s.claudePath, s.meta.ClaudeSessionID, s.meta.Cwd, resume, settingsPath)
+	return claude.PaneCommandWithOptions(s.claudePath, sessionID, cwd, resume, settingsPath, launch)
 }

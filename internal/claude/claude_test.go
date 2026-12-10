@@ -113,3 +113,21 @@ func TestPaneCommandParsesUnderSh(t *testing.T) {
 		}
 	}
 }
+
+// TestPaneCommandWithLaunchOptions checks the New Session flags: the permission
+// mode and model reach claude, and both are quoted for the login shell.
+func TestPaneCommandWithLaunchOptions(t *testing.T) {
+	got := PaneCommandWithOptions("/opt/claude", "id", "/work", false, "",
+		LaunchOptions{PermissionMode: "acceptEdits", Model: "a model with spaces"})
+	for _, want := range []string{"--permission-mode", "'acceptEdits'", "--model", "'a model with spaces'"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("pane command = %q, want %q", got, want)
+		}
+	}
+	empty := PaneCommandWithOptions("/opt/claude", "id", "/work", false, "", LaunchOptions{})
+	for _, forbidden := range []string{"--permission-mode", "--model"} {
+		if strings.Contains(empty, forbidden) {
+			t.Fatalf("pane command without options = %q, must not contain %s", empty, forbidden)
+		}
+	}
+}

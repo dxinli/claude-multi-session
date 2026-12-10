@@ -16,12 +16,23 @@
   const scrim = el('scrim');
   const btnCloseSidebar = el('btn-close-sidebar');
   const btnNew = el('btn-new');
-  const newForm = el('new-form');
-  const newName = el('new-name');
-  const newCwd = el('new-cwd');
+  const btnOverviewNew = el('btn-overview-new');
   const newCwdList = el('new-cwd-list');
-  const cwdHints = el('cwd-hints');
-  const newError = el('new-error');
+  const newModal = el('new-modal');
+  const newModalBackdrop = el('new-modal-backdrop');
+  const nmName = el('nm-name');
+  const nmPath = el('nm-path');
+  const nmRoots = el('nm-roots');
+  const nmUp = el('nm-up');
+  const nmDir = el('nm-dir');
+  const nmTruncated = el('nm-truncated');
+  const nmFolders = el('nm-folders');
+  const nmMode = el('nm-mode');
+  const nmModel = el('nm-model');
+  const nmModelCustom = el('nm-model-custom');
+  const nmError = el('nm-error');
+  const nmSelected = el('nm-selected');
+  const nmCreate = el('nm-create');
   const sessionError = el('session-error');
   const sessionGroups = el('session-groups');
   const connEl = el('conn');
@@ -553,16 +564,18 @@
       option.value = dir;
       newCwdList.appendChild(option);
     }
-    const used = new Set();
-    cwdHints.textContent = '';
+    if (!nmRoots) return;
+    nmRoots.textContent = '';
     for (const dir of roots) {
-      if (used.has(dir)) continue;
-      used.add(dir);
       const chip = make('button', 'cwd-chip', dir);
       chip.type = 'button';
       chip.title = dir;
-      chip.addEventListener('click', () => { newCwd.value = dir; newCwd.focus(); });
-      cwdHints.appendChild(chip);
+      chip.addEventListener('click', () => {
+        nmPath.value = dir.replace(/\/$/, '') + '/';
+        loadFolders(dir);
+        nmPath.focus();
+      });
+      nmRoots.appendChild(chip);
     }
   }
 
@@ -1320,8 +1333,10 @@ hooksHintEl.classList.add('hidden');
   });
   btnFocus.addEventListener('click', showOverview);
   btnSideSettings.addEventListener('click', openSettings);
-  btnTabNew.addEventListener('click', openNewForm);
-  btnProjNew.addEventListener('click', openNewForm);
+  btnTabNew.addEventListener('click', openNewModal);
+  btnProjNew.addEventListener('click', openNewModal);
+  btnNew.addEventListener('click', openNewModal);
+  if (btnOverviewNew) btnOverviewNew.addEventListener('click', openNewModal);
   sessionSearch.addEventListener('input', () => {
     sessionQuery = sessionSearch.value;
     renderSidebar();
@@ -1344,12 +1359,6 @@ hooksHintEl.classList.add('hidden');
     });
   }
   applyPanelVisibility();
-
-  function openNewForm() {
-    if (newForm.classList.contains('hidden')) btnNew.click();
-    if (window.innerWidth <= 1023) openDrawer();
-    newCwd.focus();
-  }
 
   // ---------- drawer and menus ----------
 
@@ -1430,6 +1439,10 @@ hooksHintEl.classList.add('hidden');
       }
     }
     if (ev.key !== 'Escape') return;
+    if (!newModal.classList.contains('hidden')) {
+      closeNewModal();
+      return;
+    }
     if (!commandPop.classList.contains('hidden')) {
       hideCommandPopup();
       return;
@@ -1455,39 +1468,187 @@ hooksHintEl.classList.add('hidden');
 
   // ---------- new session ----------
 
-  btnNew.addEventListener('click', () => {
-    const willOpen = newForm.classList.contains('hidden');
-    newForm.classList.toggle('hidden');
-    btnNew.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-    newError.textContent = '';
-    if (willOpen) newCwd.focus();
-  });
+  // nmCwd is the directory Create will use: the directory listed in the
+  // browser, or the exact folder the typed path names. Clicking a row descends
+  // into it and makes it the selection, matching claude-code-ui's picker.
+  let nmCwd = '';
+  let nmEntries = [];
+  let nmParent = '';
+  let nmSeq = 0;
 
-  el('btn-cancel-new').addEventListener('click', () => {
-    newForm.classList.add('hidden');
+  function openNewModal() {
+    newModal.classList.remove('hidden');
+    newModalBackdrop.classList.remove('hidden');
+    btnNew.setAttribute('aria-expanded', 'true');
+    nmError.textContent = '';
+    nmTruncated.classList.add('hidden');
+    nmModelCustom.classList.toggle('hidden', nmModel.value !== '__custom');
+    const initial = nmCwd || roots[0] || (sessions[0] && sessions[0].cwd) || (observed[0] && observed[0].cwd) || '';
+    if (initial) {
+      nmPath.value = initial.replace(/\/$/, '') + '/';
+      loadFolders(initial);
+    } else {
+      nmPath.value = '';
+      loadFolders('');
+    }
+    if (window.innerWidth <= 1023) closeDrawer();
+    nmName.focus();
+  }
+
+  function closeNewModal() {
+    newModal.classList.add('hidden');
+    newModalBackdrop.classList.add('hidden');
     btnNew.setAttribute('aria-expanded', 'false');
-    newError.textContent = '';
-  });
+    nmError.textContent = '';
+  }
 
-  newForm.addEventListener('submit', async (ev) => {
+  // splitBrowse splits a typed POSIX path into the directory to list and the
+  // last segment used to filter its folders.
+  function splitBrowse(value) {
+    const v = String(value || '');
+    if (v === '' || v[0] !== '/') return { dir: '', prefix: v };
+    const cut = v.lastIndexOf('/');
+    if (cut === 0) return { dir: '/', prefix: v.slice(1) };
+    return { dir: v.slice(0, cut), prefix: v.slice(cut + 1) };
+  }
+
+  async function loadFolders(dir) {
+    const seq = ++nmSeq;
+    const params = dir ? '?path=' + encodeURIComponent(dir) : '';
+    try {
+      const res = await api('/api/fs' + params);
+      if (seq !== nmSeq) return;
+      nmParent = res.parent || '';
+      const path = res.path || dir || '';
+      nmEntries = res.entries || [];
+      nmCwd = path;
+      nmDir.textContent = path || '常用目录';
+      nmTruncated.classList.toggle('hidden', !res.truncated);
+      nmFolders.textContent = '';
+      nmError.textContent = '';
+      updateSelectedDir();
+      renderFolderList();
+    } catch (err) {
+      if (seq !== nmSeq) return;
+      nmEntries = [];
+      nmParent = '';
+      nmCwd = '';
+      nmDir.textContent = dir || '目录不可访问';
+      nmFolders.textContent = '';
+      nmFolders.appendChild(make('p', 'folder-empty', err.message));
+      updateSelectedDir();
+      if (!handleAuthError(err)) nmError.textContent = err.message;
+    }
+  }
+
+  function renderFolderList() {
+    const { prefix } = splitBrowse(nmPath.value);
+    const q = prefix.toLowerCase();
+    const dirs = nmEntries.filter((e) => e.isDir);
+    const starts = dirs.filter((e) => e.name.toLowerCase().startsWith(q));
+    const rest = dirs.filter((e) => !starts.includes(e) && e.name.toLowerCase().includes(q));
+    const shown = q ? starts.concat(rest) : dirs;
+
+    // A typed complete path (/tmp/proj-a, no trailing slash) names the folder
+    // even before the user clicks it: select an exact match so Create uses it.
+    if (prefix && !nmPath.value.endsWith('/')) {
+      const exact = dirs.find((e) => e.name === prefix) ||
+        dirs.find((e) => e.name.toLowerCase() === q);
+      if (exact) nmCwd = exact.path;
+    }
+    updateSelectedDir();
+
+    nmFolders.textContent = '';
+    if (!shown.length) {
+      nmFolders.appendChild(make('p', 'folder-empty',
+        q ? '没有匹配的目录' : (dirs.length ? '已列出全部子目录' : '这个目录下没有子目录')));
+      return;
+    }
+    for (const e of shown) {
+      const row = make('button', 'folder-row');
+      row.type = 'button';
+      row.title = e.path;
+      row.setAttribute('role', 'option');
+      row.appendChild(make('span', 'folder-icon', '▸'));
+      row.appendChild(make('span', 'folder-name', e.name));
+      row.addEventListener('click', () => {
+        nmPath.value = e.path.replace(/\/$/, '') + '/';
+        nmPath.focus();
+        loadFolders(e.path);
+      });
+      nmFolders.appendChild(row);
+    }
+  }
+
+  function updateSelectedDir() {
+    if (!nmSelected) return;
+    nmSelected.textContent = nmCwd ? '将使用: ' + nmCwd : '选择一个目录';
+    nmSelected.title = nmCwd || '';
+    nmCreate.disabled = !nmCwd;
+  }
+
+  nmPath.addEventListener('input', () => {
+    const { dir, prefix } = splitBrowse(nmPath.value);
+    if (!dir) {
+      // Typing before the first "/" is not a directory yet; keep the roots list
+      // and filter it by the text.
+      nmPath.dataset.pending = '1';
+      renderFolderList();
+      return;
+    }
+    delete nmPath.dataset.pending;
+    loadFolders(dir);
+  });
+  nmPath.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
     ev.preventDefault();
-    newError.textContent = '';
+    const { dir } = splitBrowse(nmPath.value);
+    if (dir) loadFolders(dir);
+  });
+  nmUp.addEventListener('click', () => {
+    if (!nmParent) return;
+    nmPath.value = nmParent.replace(/\/$/, '') + '/';
+    loadFolders(nmParent);
+    nmPath.focus();
+  });
+  nmModel.addEventListener('change', () => {
+    nmModelCustom.classList.toggle('hidden', nmModel.value !== '__custom');
+    if (nmModel.value === '__custom') nmModelCustom.focus();
+  });
+  nmCreate.addEventListener('click', async () => {
+    nmError.textContent = '';
+    if (!nmCwd) {
+      nmError.textContent = '请先选择一个工作目录';
+      return;
+    }
+    let model = nmModel.value;
+    if (model === '__custom') model = nmModelCustom.value.trim();
+    nmCreate.disabled = true;
     try {
       const created = await api('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newName.value.trim(), cwd: newCwd.value.trim() })
+        body: JSON.stringify({
+          name: nmName.value.trim(),
+          cwd: nmCwd,
+          permissionMode: nmMode.value || 'manual',
+          model: model
+        })
       });
-      newName.value = '';
-      newForm.classList.add('hidden');
-      btnNew.setAttribute('aria-expanded', 'false');
+      nmName.value = '';
+      closeNewModal();
       await refreshSessions();
       const picked = sessions.find((x) => x.id === created.id) || created;
       selectSession(picked);
     } catch (err) {
-      if (!handleAuthError(err)) newError.textContent = err.message;
+      if (!handleAuthError(err)) nmError.textContent = err.message;
+    } finally {
+      nmCreate.disabled = !nmCwd;
     }
   });
+  el('new-modal-close').addEventListener('click', closeNewModal);
+  el('nm-cancel').addEventListener('click', closeNewModal);
+  newModalBackdrop.addEventListener('click', closeNewModal);
 
   // ---------- markdown ----------
 
