@@ -492,15 +492,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* ---------- session view + timeline ---------- */
 
 .session-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.hooks-hint {
-  margin: 8px 12px 0;
-  padding: 7px 11px;
-  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
-  color: var(--warn);
-  font-size: 12px;
-}
 
 /* ---------- permission shelf ---------- */
 
@@ -1964,8 +1955,8 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
   background: var(--term-bg);
 }
 
-/* The composer dock carries everything under the terminal: Key Bar, hooks
-   hint, permission cards and the Composer. */
+/* The composer dock carries everything under the terminal: Key Bar,
+   permission cards and the Composer. */
 .composer-dock {
   flex: 0 0 auto;
   min-height: 0;
@@ -2170,8 +2161,7 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
 .term-close { width: 20px; height: 20px; margin: 0; padding: 0; flex: 0 0 20px; }
 
 .terminal-mode .composer,
-.terminal-mode .permission-shelf,
-.terminal-mode .hooks-hint { display: none; }
+.terminal-mode .permission-shelf { display: none; }
 
 .empty-actions { display: flex; gap: 8px; justify-content: center; }
 .empty-actions button {

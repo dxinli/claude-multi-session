@@ -37,8 +37,8 @@ func TestAssetsAreLocalAndEmbedded(t *testing.T) {
 }
 
 // TestPageWiresTerminalRegions keeps the page's contract with app.js: the
-// empty state, full-page terminal, permission shelf, hooks hint and composer
-// are the regions the script drives.
+// empty state, full-page terminal, permission shelf and composer are the
+// regions the script drives.
 func TestPageWiresTerminalRegions(t *testing.T) {
 	page, err := fs.ReadFile(FS, "index.html")
 	if err != nil {
@@ -52,7 +52,6 @@ func TestPageWiresTerminalRegions(t *testing.T) {
 		`id="btn-new-terminal"`,
 		`id="prompt-input"`,
 		`id="permission-shelf"`,
-		`id="hooks-hint"`,
 		`id="closed-section"`,
 		`vendor/addon-search/addon-search.js`,
 	} {

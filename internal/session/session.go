@@ -205,6 +205,18 @@ func (s *Session) MarkHooksActive() {
 	s.mu.Unlock()
 }
 
+// rebindClaudeSession points this Session at the conversation it now runs as.
+// Claude Code's /clear starts a new transcript under a new Session ID while the
+// tmux pane and hook endpoint stay the same; live hook items belong to the
+// cleared conversation and must not leak into the new Timeline.
+func (s *Session) rebindClaudeSession(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.meta.ClaudeSessionID = id
+	s.liveItems = nil
+	s.liveSeq = 0
+}
+
 // LiveItems returns a copy of the hook-derived Timeline items that have not
 // been reconciled against the Transcript yet.
 func (s *Session) LiveItems() []transcript.Item {
