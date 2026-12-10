@@ -18,6 +18,9 @@
   const btnEmptyNew = el('btn-empty-new');
   const btnEmptyTerminal = el('btn-empty-terminal');
   const emptyStateEl = el('empty-state');
+  const taskboardEl = el('taskboard');
+  const btnViewSessions = el('btn-view-sessions');
+  const btnViewTasks = el('btn-view-tasks');
   const newCwdList = el('new-cwd-list');
   const newModal = el('new-modal');
   const newModalBackdrop = el('new-modal-backdrop');
@@ -135,6 +138,9 @@
   // managed Sessions.
   let sessionQuery = '';
   let panelVisible = true;
+  // currentView is 'sessions' or 'tasks'. The task board is the default when
+  // no Session is selected; selecting a Session switches back to sessions.
+  let currentView = 'tasks';
 
   // Composer cover hides the TUI's own input box behind the composer dock.
   // It is a per-browser preference; the header toggle reveals the TUI input
@@ -305,6 +311,7 @@
     } else if (cur && cur.activity === 'done') {
       title = '✓ 完成 · ' + title;
     }
+    if (currentView === 'tasks') title = '任务看板 · ' + title;
     document.title = title;
   }
 
@@ -411,7 +418,7 @@
       terminals = termList || [];
       updateCwdOptions();
       renderTerminals();
-      showEmptyState();
+      showBoardView();
       loadClaudeInfo();
       startPolling();
     } catch (err) {
@@ -901,6 +908,86 @@
     autoGrowPrompt();
   }
 
+  // ---------- sessions / tasks view switch ----------
+
+  function updateViewSwitch() {
+    const tasks = currentView === 'tasks';
+    if (btnViewSessions) {
+      btnViewSessions.classList.toggle('active', !tasks);
+      btnViewSessions.setAttribute('aria-selected', String(!tasks));
+    }
+    if (btnViewTasks) {
+      btnViewTasks.classList.toggle('active', tasks);
+      btnViewTasks.setAttribute('aria-selected', String(tasks));
+    }
+  }
+
+  function enterSessionsView() {
+    currentView = 'sessions';
+    const bar = document.querySelector('.titlebar');
+    if (bar) bar.classList.remove('taskboard-mode');
+    taskboardEl.classList.add('hidden');
+    if (window.Taskboard) window.Taskboard.hide();
+    updateViewSwitch();
+  }
+
+  function showBoardView() {
+    if (!taskboardEl) return;
+    currentView = 'tasks';
+    const bar = document.querySelector('.titlebar');
+    if (bar) bar.classList.add('taskboard-mode');
+    closeMenus();
+    closeDrawer();
+    taskboardEl.classList.remove('hidden');
+    emptyStateEl.classList.add('hidden');
+    stageEl.classList.add('hidden');
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.stage')) {
+      document.activeElement.blur();
+    }
+    updateViewSwitch();
+    updateDocumentTitle();
+    if (window.Taskboard) window.Taskboard.show();
+  }
+
+  function showSessionsView() {
+    enterSessionsView();
+    if (currentSession || currentTerminal) {
+      emptyStateEl.classList.add('hidden');
+      stageEl.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        doFit();
+        focusTerminal();
+      });
+    } else {
+      showEmptyState();
+    }
+    updateDocumentTitle();
+  }
+
+  // handleBoardSession is the Task Board's crossing point back into app.js:
+  // it refreshes the Session list, offers Restart for an exited Linked Session
+  // and selects the Session, which switches the view back to sessions.
+  async function handleBoardSession(result) {
+    const info = result && result.session;
+    if (!info || !info.id) return;
+    await refreshSessions();
+    let s = sessions.find((x) => x.id === info.id);
+    if (result.action === 'exited') {
+      if (!window.confirm('任务绑定的会话已退出，是否重启？')) {
+        if (s) selectSession(s);
+        return;
+      }
+      try {
+        await api('/api/sessions/' + encodeURIComponent(info.id) + '/restart', { method: 'POST' });
+        await refreshSessions();
+        s = sessions.find((x) => x.id === info.id);
+      } catch (err) {
+        sessionError.textContent = '重启失败：' + err.message;
+      }
+    }
+    if (s) selectSession(s);
+  }
+
   // resetSessionState clears everything that belongs to the selected Session
   // except its draft. The terminal itself is reset by the WebSocket scrollback
   // frame, so switching Sessions cannot mix output.
@@ -948,6 +1035,13 @@
     titleEl.textContent = '会话';
     promptError.textContent = '';
     setKeybarEnabled(false);
+    if (currentView === 'tasks') {
+      emptyStateEl.classList.add('hidden');
+      taskboardEl.classList.remove('hidden');
+    } else {
+      emptyStateEl.classList.remove('hidden');
+      taskboardEl.classList.add('hidden');
+    }
     renderSidebar();
     renderTerminals();
     renderClosed();
@@ -955,6 +1049,7 @@
 
   function selectSession(s) {
     if (!s) return;
+    enterSessionsView();
     if (currentKind === 'managed' && currentId && currentId !== s.id) saveDraft();
     const changed = currentKind !== 'managed' || currentId !== s.id;
     currentKind = 'managed';
@@ -996,6 +1091,7 @@
   // Attach protocol as a Session but hides the composer and permission shelf.
   function selectTerminal(t) {
     if (!t) return;
+    enterSessionsView();
     if (currentKind === 'managed' && currentId) saveDraft();
     const changed = currentKind !== 'terminal' || !currentTerminal || currentTerminal.id !== t.id;
     currentKind = 'terminal';
@@ -1179,6 +1275,8 @@
     });
   }
   btnTabNew.addEventListener('click', openNewModal);
+  if (btnViewSessions) btnViewSessions.addEventListener('click', showSessionsView);
+  if (btnViewTasks) btnViewTasks.addEventListener('click', showBoardView);
   sessionSearch.addEventListener('input', () => {
     sessionQuery = sessionSearch.value;
     renderSidebar();
@@ -1293,7 +1391,7 @@
       closeSettings();
       return;
     }
-    if (currentKind) showEmptyState();
+    if (currentKind && currentView !== 'tasks') showEmptyState();
   });
 
   // ---------- new session ----------
@@ -3007,6 +3105,12 @@
 
   // ---------- boot ----------
 
+  if (window.Taskboard) {
+    window.Taskboard.init({
+      onOpenSession: handleBoardSession,
+      onAuthError: showLogin,
+    });
+  }
   applyAppearance();
   applySidebarVisibility();
   showEmptyState();

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -23,6 +24,7 @@ import (
 	cmsgit "github.com/dxinli/claude-multi-session/internal/git"
 	"github.com/dxinli/claude-multi-session/internal/hooks"
 	"github.com/dxinli/claude-multi-session/internal/session"
+	"github.com/dxinli/claude-multi-session/internal/taskboard"
 	"github.com/dxinli/claude-multi-session/internal/terminal"
 	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
@@ -49,9 +51,14 @@ type Server struct {
 	// terminals owns plain shell Terminals. It is optional so existing tests
 	// that only exercise Sessions can construct a Server without one.
 	terminals *terminal.Manager
-	web       fs.FS
-	log       *slog.Logger
-	mux       *http.ServeMux
+	// tasks owns the taskboard SQLite store.
+	tasks *taskboard.Store
+	web   fs.FS
+	log   *slog.Logger
+	mux   *http.ServeMux
+	// openSessionMu serializes Open Session from a Task so two tabs cannot
+	// start two Sessions for the same card.
+	openSessionMu sync.Mutex
 	// hub fans hook events out to the page's /api/events connections.
 	hub *eventHub
 	// permissions holds PermissionRequest cards waiting for a page decision.
@@ -72,11 +79,17 @@ type Server struct {
 }
 
 // New wires the routes. The optional terminal manager enables the plain-shell
-// Terminal API; callers that only need Sessions can omit it.
-func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logger, terminals ...*terminal.Manager) *Server {
+// Terminal API; callers that only need Sessions can omit it. The taskboard
+// store is always opened from cfg.StateDir.
+func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logger, terminals ...*terminal.Manager) (*Server, error) {
+	tasks, err := taskboard.Open(cfg.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("初始化任务看板失败: %w", err)
+	}
 	s := &Server{
 		cfg:               cfg,
 		mgr:               mgr,
+		tasks:             tasks,
 		web:               web,
 		log:               logger,
 		mux:               http.NewServeMux(),
@@ -125,8 +138,20 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 		s.mux.Handle("POST /api/terminals/{id}/input", s.auth(http.HandlerFunc(s.handleTerminalInput)))
 		s.mux.Handle("GET /api/terminals/{id}/ws", s.auth(http.HandlerFunc(s.handleTerminalWS)))
 	}
+	s.mux.Handle("GET /api/taskboard/projects", s.auth(http.HandlerFunc(s.handleListTaskProjects)))
+	s.mux.Handle("POST /api/taskboard/projects", s.auth(http.HandlerFunc(s.handleCreateTaskProject)))
+	s.mux.Handle("GET /api/taskboard/projects/{id}", s.auth(http.HandlerFunc(s.handleGetTaskProject)))
+	s.mux.Handle("PATCH /api/taskboard/projects/{id}", s.auth(http.HandlerFunc(s.handleUpdateTaskProject)))
+	s.mux.Handle("DELETE /api/taskboard/projects/{id}", s.auth(http.HandlerFunc(s.handleDeleteTaskProject)))
+	s.mux.Handle("GET /api/taskboard/tasks", s.auth(http.HandlerFunc(s.handleListTasks)))
+	s.mux.Handle("POST /api/taskboard/tasks", s.auth(http.HandlerFunc(s.handleCreateTask)))
+	s.mux.Handle("GET /api/taskboard/tasks/{id}", s.auth(http.HandlerFunc(s.handleGetTask)))
+	s.mux.Handle("PATCH /api/taskboard/tasks/{id}", s.auth(http.HandlerFunc(s.handleUpdateTask)))
+	s.mux.Handle("DELETE /api/taskboard/tasks/{id}", s.auth(http.HandlerFunc(s.handleDeleteTask)))
+	s.mux.Handle("POST /api/taskboard/tasks/{id}/comments", s.auth(http.HandlerFunc(s.handleAddTaskComment)))
+	s.mux.Handle("POST /api/taskboard/tasks/{id}/open-session", s.auth(http.HandlerFunc(s.handleOpenTaskSession)))
 	s.mux.Handle("GET /", noCache(http.FileServer(http.FS(web))))
-	return s
+	return s, nil
 }
 
 // Handler returns the route table, for tests that run the server in-process.
@@ -171,10 +196,16 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// Pending PermissionRequest hooks must not keep Shutdown waiting for their
 	// 600-second timeout: fail them open so Claude shows the native prompt.
 	s.permissions.cancelAll()
-	if s.srv == nil {
-		return nil
+	var err error
+	if s.srv != nil {
+		err = s.srv.Shutdown(ctx)
 	}
-	return s.srv.Shutdown(ctx)
+	if s.tasks != nil {
+		if closeErr := s.tasks.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}
+	return err
 }
 
 // auth requires the token cookie on every /api route except login.

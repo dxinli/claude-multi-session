@@ -58,6 +58,40 @@ _避免_：聊天记录、对话流
 **Timeline** 视图模型中一次工具调用的可折叠展示单元；当前页面不渲染它。
 _避免_：工具块、tool call
 
+### 任务看板
+
+**Task Board**（任务看板）：
+未选 **Session** 时的默认总览：按 **Task Status** 分列展示 **Task**，不再是会话观察卡片。
+_避免_：总览卡片、仪表盘
+
+**Task**（任务）：
+**Project** 内的一条工作项，拥有 **Task Identifier**、状态、优先级、负责人、描述与活动记录；它不是 GitHub ticket。
+_避免_：issue、议题、ticket、卡片
+
+**Task Identifier**（任务编号）：
+`<PROJECT_KEY>-<n>` 形式的任务编号，由项目前缀和项目内递增序号组成。
+_避免_：task id、key
+
+**Task Status**（任务状态）：
+**Task** 在看板中的位置，共七种：`backlog`（待立项）、`todo`（等待认领）、`in_progress`（处理中）、`in_review`（等你确认）、`blocked`（遇到阻碍）、`done`（完成）、`cancelled`（取消）。
+_避免_：阶段、列名
+
+**Project**（项目）：
+任务看板中的独立实体：名称、**Working Directory**、README 与任务编号前缀。侧栏按 **Working Directory** 分组的“项目”不是这个实体。
+_避免_：仓库、工作区、目录组
+
+**Task Activity**（活动记录）：
+**Task** 详情里的时间线条目：创建、状态/优先级/负责人变更、绑定 **Session** 与评论。
+_避免_：日志、历史
+
+**Task Version**（任务版本）：
+**Task** 的乐观并发版本号；每次字段更新递增，客户端写入必须带上读取时的版本。
+_避免_：revision、etag
+
+**Linked Session**（绑定会话）：
+与 **Task** 关联的一个 **Session**，用于一键聚焦或重启；**Task Status** 变化不会自动创建或切换它。
+_避免_：任务会话、agent session
+
 ### 终端栈
 
 **PTY**（伪终端）：

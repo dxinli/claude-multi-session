@@ -57,6 +57,7 @@ internal/config            配置文件、token 生成、roots、projectsDir
 internal/tmux              socket "cms" 上的命令封装；不含策略
 internal/session           Manager、Session、环形缓冲、元数据、生命周期
 internal/terminal          Manager、Shell Terminal、PTY/FIFO/Replay、terminals.json
+internal/taskboard         任务看板 SQLite 存储、任务编号、版本并发、阻塞关系与活动
 internal/hooks             per-session settings、hook 事件模型、workspace trust
 internal/transcript        定位/解析/分页 Transcript，生成 Timeline/Composer 元数据视图模型
 internal/claude            版本、更新、二进制路径解析
@@ -229,10 +230,24 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | DELETE | `/api/terminals/{id}` | 关闭并 kill tmux → 204；不存在 404 |
 | POST | `/api/terminals/{id}/input` | 同 Session 输入端点，写入 Terminal 的 Attach PTY |
 | GET | `/api/terminals/{id}/ws` | Terminal Attach WebSocket；帧协议与 `/api/ws` 相同 |
+| GET | `/api/taskboard/projects` | Project 列表，含每个项目的任务数 |
+| POST | `/api/taskboard/projects` | `{"name","key?","workspacePath","readme?"}` → 201 Project；Key 留空时按名称生成唯一前缀；工作目录不存在 400 |
+| GET | `/api/taskboard/projects/{id}` | 单个 Project；不存在 404 |
+| PATCH | `/api/taskboard/projects/{id}` | `{"name?","workspacePath?","readme?"}` → Project；项目 Key 不可改 |
+| DELETE | `/api/taskboard/projects/{id}` | 删除空项目 → 204；仍有任务 409 |
+| GET | `/api/taskboard/tasks?project=&q=&status=&priority=&assignee=` | Task 列表；缺省按优先级、截止日期、更新时间排序 |
+| POST | `/api/taskboard/tasks` | `{"projectId","title","description?","status?","priority?","labels?","assignee?","startDate?","dueDate?","parentId?","blockedBy?","branch?"}` → 201 Task；编号在事务内递增 |
+| GET | `/api/taskboard/tasks/{id}` | Task 详情，含 `blockedBy` 与按时间排序的 `activities`；不存在 404 |
+| PATCH | `/api/taskboard/tasks/{id}` | 必须带 `version`；字段可选；409 `{"code":"VERSION_CONFLICT","expectedVersion","actualVersion"}`；缺 version 400 |
+| DELETE | `/api/taskboard/tasks/{id}` | 删除任务及活动/阻塞边 → 204 |
+| POST | `/api/taskboard/tasks/{id}/comments` | `{"body","actor?"}` → 201 Activity；更新任务 `updatedAt`，不改 `version` |
+| POST | `/api/taskboard/tasks/{id}/open-session` | 聚焦存活 **Linked Session**（200 `focused`）、报告已退出（200 `exited`），或按 **Project** 的 **Working Directory** 新建并绑定（201 `created`） |
 
 Session info：`id`、`name`、`cwd`、`permissionMode?`、`model?`（新建时选择的初始值，重启沿用）、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`claudeSessionId?`（用于判断关闭后能否恢复对话）、`adopted?`（`true` 表示收养会话且没有可恢复对话）、`trusted`、`activity?`（`running` / `needs_you` / `done`）、`hooksActive`。`trusted` 来自 Claude 配置里的 workspace trust；`activity` 与 `hooksActive` 只存在内存中，服务重启后从下一次事件重建。
 
 Timeline 视图模型带 Composer 元数据：`model`、`permissionMode`、`contextTokens`（最近一次请求的 input + cache creation + cache read）、`contextWindow`（从 `api-request` 事件的 `params.betas`/`params.model` 推断：含 `context-1m` 为 1,000,000，Claude 模型默认 200,000，无法识别时为 0，页面据此只显示 token 而不编造百分比）。
+
+任务看板的数据模型：**Project** 有 `id`、`key`（任务编号前缀）、`name`、`workspacePath`、`readme` 与 `nextNumber`；**Task** 有 `identifier`（`<key>-<n>`）、`projectId`、`title`、`description`、`status`、`priority`、`labels`、`assignee`、`startDate`、`dueDate`、`parentId`、`branch`、`sessionId`、`version` 与时间戳；**Task Activity** 有 `kind`（`created`/`status`/`priority`/`assignee`/`session`/`comment`）、`actor`、`body`、`fromValue`、`toValue`。七种 **Task Status** 为 `backlog`、`todo`、`in_progress`、`in_review`、`blocked`、`done`、`cancelled`；优先级为 `none`、`low`、`medium`、`high`、`urgent`。父任务与阻塞任务必须同项目；阻塞边和父链都拒绝形成环。
 
 ### hooks 控制面与实时事件
 
@@ -298,6 +313,7 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 - `claudePath` 可以为空：依次解析 `~/.local/bin/claude`、`PATH`。
 - `projectsDir` 是 **Transcript** 的根目录，默认 `~/.claude/projects`；测试与隔离实例可以覆盖它。
 - 状态文件 `<stateDir>/sessions.json` 保存 Session 元数据（含 per-session hook token）；写入是原子的（临时文件 + rename），权限 0600。
+- 任务看板数据库 `<stateDir>/tasks.db` 使用纯 Go 的 `modernc.org/sqlite`，开启 WAL、foreign keys 与 busy timeout；任务/项目/活动/阻塞关系都在事务内写入。Session 与 Terminal 的 JSON 状态不变。
 - per-session Claude settings 位于 `<stateDir>/settings/<Session ID>.json`，权限 0600；目录 0700。
 - FIFO 位于 `<stateDir>/pipes/`。
 - tmux 配置位于 `~/.config/claude-multi-session/tmux.conf`。
@@ -306,20 +322,21 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 
 一个页面，普通 JS，无构建。工作区外壳参考 `claude-code-ui`（MIT，Copyright (c) 2026 Cuong Huu Nguyen）的布局与设计 token，按其结构重新实现：顶部会话标签、左侧项目/会话栏、主区全页终端、底部 **Composer**（ADR-0007）。
 
-- **页面状态**：未选会话时主区是空状态（标题、提示、「新建会话」「新建终端」）；选中 **Session** 后主区是 `session-view`：聊天头部（项目头像、名字、**Working Directory**、状态、会话菜单）、常驻终端与底部 **Composer dock**（**Key Bar**、hooks 提示、权限货架、**Composer**）。选中 **Shell Terminal** 时复用同一个 `session-view` 与 xterm，但加 `terminal-mode` 隐藏 Composer、权限货架与 hooks 提示；聊天头部显示终端名与 cwd，只保留关闭按钮。不再有总览、**Timeline** 与右栏。
-- **侧栏**：connected 状态、Projects 分组与搜索框。桌面宽度下标题栏按钮或 `Ctrl+B` 收起/展开整个侧栏，收起状态存本浏览器；手机收进带遮罩的抽屉，按钮打开抽屉。**Session** 按 **Working Directory** 分组，组头带可旋转箭头、项目字母头像、目录名与数量；点击组头折叠/展开，状态存本浏览器。Projects 标题旁的「全部展开」「全部收起」一次作用于所有项目：全部展开会同时清空每组的“只显示最近 3 个”状态。同组内按最后活动时间倒序，默认只显示最近 3 个，其余用「还有 N 个 · 显示更多」展开；搜索时忽略折叠与 3 个上限，显示全部匹配项。行保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。侧栏底部是「最近关闭」折叠区：列出 7 天内的关闭记录，可「恢复」或「新对话」并「删除」。**Terminals** 是独立分组，列出 Shell Terminal 的名字、cwd 与状态，每行可关闭；点击进入终端视图。
+- **页面状态**：默认总览是 **Task Board**（未选 **Session** 时显示任务看板，不再有会话观察卡片）；标题栏「会话 / 任务」切换。选中 **Session** 后主区是 `session-view`：聊天头部（项目头像、名字、**Working Directory**、状态、会话菜单）、常驻终端与底部 **Composer dock**（**Key Bar**、hooks 提示、权限货架、**Composer**）。选中 **Shell Terminal** 时复用同一个 `session-view` 与 xterm，但加 `terminal-mode` 隐藏 Composer、权限货架与 hooks 提示；聊天头部显示终端名与 cwd，只保留关闭按钮。不再有会话观察卡片、**Timeline** 与右栏。
+- **Task Board**：未选 **Session** 时的默认页面。顶部是 Project 切换（含项目设置、创建项目、项目文档）、任务搜索、优先级/负责人筛选与新建任务；下方是七列 **Task Status** 看板和统计条。卡片只显示 **Task Identifier**、标题、优先级、标签、负责人头像、评论数与 **Linked Session** 标记；描述、日期、父任务、阻塞任务与分支在右侧详情抽屉编辑。跨列拖拽立即 PATCH 并带 `version`，409 时提示并刷新；详情里的状态下拉覆盖触屏与键盘。详情含活动时间线、Markdown 评论和「在会话中打开」；项目 README 在「项目文档」里编辑/预览。手机宽度下看板横向滚动，详情抽屉与弹窗全屏。
+- **侧栏**：connected 状态、工作目录分组与搜索框。桌面宽度下标题栏按钮或 `Ctrl+B` 收起/展开整个侧栏，收起状态存本浏览器；手机收进带遮罩的抽屉，按钮打开抽屉。**Session** 按 **Working Directory** 分组，组头带可旋转箭头、项目字母头像、目录名与数量；点击组头折叠/展开，状态存本浏览器。「工作目录」标题旁的「全部展开」「全部收起」一次作用于所有项目：全部展开会同时清空每组的“只显示最近 3 个”状态。同组内按最后活动时间倒序，默认只显示最近 3 个，其余用「还有 N 个 · 显示更多」展开；搜索时忽略折叠与 3 个上限，显示全部匹配项。行保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。侧栏底部是「最近关闭」折叠区：列出 7 天内的关闭记录，可「恢复」或「新对话」并「删除」。**Terminals** 是独立分组，列出 Shell Terminal 的名字、cwd 与状态，每行可关闭；点击进入终端视图。
 - **终端**：选中会话即创建并显示 xterm.js，占主区剩余高度；切换会话时 WebSocket 重连并先用 `scrollback` 帧重置屏幕，再写入实时 `output`。**Shell Terminal** 复用同一 adapter 与帧协议，连接 `/api/terminals/{id}/ws`；新建终端默认使用当前 Session 的 cwd（没有则第一个 root），没有 Composer、权限货架或 hooks 提示。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连并显示退出提示，重新选中会话或重启时恢复。手机宽度下底部显示 **Key Bar**（Escape、Tab、Shift+Tab、Enter、方向键、Ctrl-C/D/L/R/U/A/E）。标签栏的复制按钮把选中文本写入剪贴板；没有选中时复制当前可见屏幕（排除被裁掉的底部行）。`navigator.clipboard` 不可用（HTTP 非安全上下文）时用 `document.execCommand('copy')` 兜底。选中 **Session** 时默认进入 `composer-overlay`：终端网格比可见 pane 多出五行（`--term-clip` 按实测行高计算），底部这几行被 `overflow: hidden` 裁掉，正好藏住 TUI 自己的输入框与状态行，而不会盖住正文；终端尺寸仍按完整网格上报。标签栏的「显示输入区」开关关闭该模式，恢复普通 fit 让 TUI 输入框与原生对话框（AskUserQuestion、权限弹窗）可见，偏好存本浏览器。
 - **Composer**：停靠在终端下方，与输出区分开。格式工具写入 Markdown（粗体/斜体/行内代码/链接/列表）。图片通过选择文件、粘贴或拖入上传到 `<cwd>/.claude-multi-session/uploads/`，composer 显示缩略图；发送时把绝对路径写成 `[图片附件]` 段落。上传目录自带 `.gitignore`（`*`），不会污染项目 git status。多行文本（包括附件段落）用 bracketed paste（`ESC[200~` … `ESC[201~`）一次写入，再发送 Enter，避免逐行提交。权限芯片显示最新 `permissionMode`，点击打开 Ask / Auto(acceptEdits) / Plan / Auto(分类器) 菜单；选择后向 **Attach PTY** 发送 Shift+Tab，并逐次重读 `/timeline?limit=1` 的 `permissionMode` 校验，最多 6 次，失败时提示到终端切换。模型芯片显示最近一次助手消息的模型，点击打开 Default/fable/opus/sonnet/haiku/自定义；选择后发送 `/model <name>` 并重读元数据。上下文芯片显示 `contextTokens / contextWindow` 的百分比与一小段环形进度（60%/85% 变色），上限未知时只显示 token；点击仍发送 `/context`。输入 `/` 时弹出斜杠命令补全（内置命令 + 项目/用户 `.claude/commands` + `.claude/skills`），上下键选择、Enter/Tab 填入；命令仍经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 保持 TUI 行为。Enter 发送、Shift+Enter 换行；发送后短暂重读 `/timeline?limit=1` 与 `/git`，更新芯片和底部状态。**Composer** 与 **Key Bar**、hooks 提示、权限卡片同处 `composer-dock`；选中 **Session** 且处于 `composer-overlay` 时焦点在 **Composer**，避免按键落进被裁掉的 TUI 输入框。↑/↓ 在当前视图的已发送历史里回退/前进（仅在输入为空或正在浏览历史且无选区时），发送后保持焦点。
 - **权限卡片**：权限货架与 **Composer** 同处底部 dock，卡片使用与 Composer 相同的中性边框与背景，不再用强调色包整块。它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后先恢复输入区并聚焦终端，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。
 - **状态提示**：**Activity** 驱动侧栏徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。权限货架在 workspace 未信任时提示“权限卡片与 hooks 实时事件暂不可用，请打开终端接受信任并处理权限弹窗”；尚未收到首个 hook 事件时在 **Composer** 上方提示重启后生效。
 - **实时事件**：登录后建立全局 `/api/events` 连接；`permission` 帧插入权限卡片并把 **Activity** 置为 `needs_you`，`permission_resolved` 帧移除卡片并更新 **Activity**。`hook` 帧更新 **Activity** 与权限模式；Timeline 不再渲染，因此不再维护 live 项。5 秒轮询读取会话列表、`/timeline?limit=1` 与 `/git`，保持侧栏状态与 Composer 元数据最新。
 - 新建会话：标题栏 `+` 或空状态按钮打开弹窗。弹窗包含会话名、工作目录浏览器、权限模式与模型。目录浏览器参考 `claude-code-ui` 的 `OpenProjectDialog`：路径输入的最后一段过滤当前目录的子目录，点击目录进入下一层；输入完整路径并精确匹配某一项时直接选中它；roots 与已用 cwd 作为快捷入口。权限模式为 `manual` / `acceptEdits` / `plan` / `dontAsk`，模型为 Default / fable / opus / sonnet / haiku / 自定义。创建时把 `permissionMode` 与 `model` 传给后端，写成 `--permission-mode` / `--model` 并存入 metadata，重启沿用；创建成功后选中新会话。
-- **标题栏**：左侧会话标签（每页一个托管会话）与 `+`；右侧「新建终端」与主题切换（设置入口在侧栏）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态与会话菜单。连接状态在侧栏顶部。
+- **标题栏**：左侧「会话 / 任务」切换；会话视图显示会话标签（每页一个托管会话）与 `+`，任务视图隐藏标签与 `+`。右侧「新建终端」与主题切换（设置入口在侧栏）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态与会话菜单。连接状态在侧栏顶部。
 - **设置**：侧栏底部 Settings 打开一个弹层，包含外观（主题、终端字体族、字号 12–28、光标闪烁）、claude 版本与“更新 claude”按钮及其输出。外观设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
 - 手机：侧栏为抽屉；终端占满剩余宽度，**Composer** 固定在底部并避开安全区，不被软键盘顶出屏幕；终端底部 **Key Bar** 可发送常用按键。
 - **Replay** 与重连：页面不依赖 Timeline；选中会话时创建 xterm.js。收到 `scrollback` 时重置并写入，收到 `output` 时缓冲写入。终端连接断开后以指数退避重连（1、2、4……上限 30 秒），成功后走回放路径；回到空状态时主动断开。
 
-第三方资产固定在 `web/vendor/`：`@xterm/xterm 5.5.0`、`@xterm/addon-fit 0.10.0`、`@xterm/addon-search 0.15.0`，每个目录带 `VERSION`。全部内嵌在二进制里，不增加 Node 构建步骤。
+第三方资产固定在 `web/vendor/`：`@xterm/xterm 5.5.0`、`@xterm/addon-fit 0.10.0`、`@xterm/addon-search 0.15.0`、`marked 12.0.2`、`DOMPurify 3.1.6`，每个目录带 `VERSION`。全部内嵌在二进制里，不增加 Node 构建步骤。
 
 ## 11. 鉴权与安全
 
@@ -376,6 +393,7 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 - hooks 测试：settings 文件模式/URL/事件列表/超时（含 PermissionRequest 的 600 秒与 `statusMessage`）、pane 命令含 `--settings` 且不含 `--bare`/`--safe-mode`、token 不进 argv；hook 端点的 loopback 拒绝、错误 token、未知会话、非法 JSON、超大 body；事件广播与 `session` 过滤；**Activity** 迁移（含 late PreToolUse 不降级卡片/不撤销 done、未知事件不改状态）；liveItems 上限；`MergeLive` 的 tool_use_id 与 prompt 去重。fixture payload 在 `internal/hooks/testdata/`。
 - 权限测试在 HTTP 边界驱动完整生命周期：fixture 形状的 PermissionRequest 阻塞、pending 列表（含重载）、allow/deny/terminal 的精确 hook 响应、可配置超时的 `{}` 回落、`AskUserQuestion` 立即 fail-open 且不建卡片、`session_id` 不匹配 400、重复卡片 ID 加后缀、决定接口的 400/404/409、`needs_you` 的设置与清除、`permission`/`permission_resolved` 事件帧。测试用桩 pane，不启动真实 `claude`。
 - workspace trust 用临时 `~/.claude.json` 测试精确匹配与父目录继承、缓存随 mtime/size 失效，并断言只读不写。
+- 任务看板测试：`internal/taskboard` 覆盖项目前缀生成、任务编号递增、七状态/优先级校验、`version` 冲突、父任务与阻塞关系的同项目/自指/环校验、评论与活动、项目删除约束、重启后持久化；`internal/server` 覆盖项目/任务 CRUD、409 的 `VERSION_CONFLICT` 细节、鉴权与 open-session 的创建/聚焦/已退出三种分支。前端用隔离实例 + headless Chromium 走看板创建、拖拽、详情 Markdown、评论、项目文档与手机布局。
 - 测试断言边界上可观察的行为，不测内部 goroutine 结构、字段名或私有辅助函数；行为坏掉时测试必须失败。
 - 任何测试都不启动真实 `claude` 或模型；真实 TUI、`/ship` 补全、页面渲染、手机键盘、Tailscale 可达性由手工验收覆盖（步骤见 `docs/OPERATIONS.md`，记录见 `docs/acceptance.md`）。
 - 交付前 `go test ./...` 必须通过。
@@ -394,6 +412,7 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 - “需要你”由 **Activity** 的 `needs_you` 驱动，PermissionRequest 在卡片挂起时设置它；非零退出码保留为 fallback。
 - 权限等待目前总是 fail-open（超时/不可达回落原生弹窗）。per-session 严格模式（无网页确认就拒绝）尚未实现，留给后续 ticket；本期也不做“允许并记住规则”。
 - **Activity** 与 hook 实时项（`liveItems`）不持久化：服务重启后清空，由下一次 hook 事件重建，历史仍以 **Transcript** 为准。
+- **Task Board** 第一版只有看板：列表视图、甘特图、附件、`taskctl` 式 CLI、自动认领、多用户与 Git branch/worktree 自动绑定都不在本期。**Task** 不是 GitHub ticket；**Linked Session** 只由「在会话中打开」显式创建或聚焦，**Task Status** 不自动驱动 Session。
 
 ## 18. 页面外观模型
 

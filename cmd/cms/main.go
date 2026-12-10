@@ -120,7 +120,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	srv := server.New(&cfg, mgr, webFS, logger, termMgr)
+	srv, err := server.New(&cfg, mgr, webFS, logger, termMgr)
+	if err != nil {
+		return err
+	}
 	addr := fmt.Sprintf("%s:%d", *addrFlag, cfg.Port)
 	if err := srv.Listen(addr); err != nil {
 		var pue *server.PortInUseError
