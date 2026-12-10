@@ -201,17 +201,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .brand svg { color: var(--accent); flex: 0 0 auto; }
 .drawer-close { display: none; }
 
-.new-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: calc(100% - 24px);
-  margin: 0 12px 10px;
-  padding: 10px 12px;
-  font-weight: 600;
-  font-size: 13.5px;
-}
 .new-form {
   padding: 0 12px 12px;
   display: grid;
@@ -323,17 +312,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.row-flag {
-  flex: 0 0 auto;
-  color: var(--accent-strong);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
-  border-radius: 999px;
-  padding: 0 6px;
-  font-size: 9.5px;
-  letter-spacing: 0.04em;
-}
-.session-item.observed .row-main { padding-right: 10px; }
-.session-item.observed .row-name { color: var(--muted); }
 .row-actions {
   position: absolute;
   top: 6px;
@@ -442,7 +420,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .badge.running { color: var(--ok); }
 .badge.attached { color: var(--accent-strong); }
 .badge.exited { color: var(--faint); }
-.badge.observed { color: var(--accent-strong); }
 .topbar-actions { display: flex; align-items: center; gap: 5px; margin-left: auto; flex: 0 0 auto; }
 
 .dropdown { position: relative; }
@@ -572,7 +549,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .card-state.running { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .card-state.attached { color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.card-state.observed { color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .card-cwd {
   margin: 0;
   font-family: var(--mono-font);
@@ -589,16 +565,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dot.running { background: var(--ok); box-shadow: 0 0 6px color-mix(in srgb, var(--ok) 65%, transparent); }
 .dot.attached { background: var(--accent); }
 .dot.exited { background: var(--faint); }
-.dot.observed { background: transparent; border: 1px solid var(--accent); }
 
-.overview-card.observed-card { border-style: dashed; }
 .overview-card.closed-card { border-style: dashed; background: color-mix(in srgb, var(--panel) 82%, transparent); }
 .overview-card.closed-card .card-name { color: var(--muted); }
-button.resume-btn {
-  padding: 6px 11px;
-  font-size: 12px;
-  white-space: nowrap;
-}
 
 /* ---------- session view + timeline ---------- */
 
@@ -689,15 +658,6 @@ button.resume-btn {
   gap: 14px;
 }
 .timeline-empty { text-align: center; color: var(--faint); padding: 56px 16px; font-size: 13px; }
-.observed-note {
-  max-width: 880px;
-  margin: 0 auto 14px;
-  color: var(--muted);
-  font-size: 12.5px;
-  border: 1px dashed var(--line);
-  border-radius: 10px;
-  padding: 8px 12px;
-}
 
 .msg {
   border: 1px solid var(--line-soft);
@@ -1357,7 +1317,6 @@ body {
 }
 .session-tab:hover .tab-close, .session-tab.active .tab-close { opacity: 1; }
 .session-tab .tab-close:hover { background: var(--panel-2); color: var(--text); }
-.session-tab.observed-tab { border-style: dashed; }
 .tab-new {
   width: 26px;
   height: 26px;
@@ -1473,6 +1432,7 @@ body {
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
+.side-proj-actions { display: inline-flex; gap: 2px; }
 .side-proj-actions .icon-only {
   width: 20px;
   height: 20px;
@@ -1506,22 +1466,6 @@ body {
   outline: none;
 }
 .side-search input::placeholder { color: var(--faint); }
-.sidebar .new-btn {
-  width: 100%;
-  height: 30px;
-  margin: 0 0 6px;
-  justify-content: flex-start;
-  gap: 7px;
-  padding: 0 9px;
-  border: 1px dashed var(--line);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 440;
-}
-.sidebar .new-btn:hover { background: var(--accent-dim); color: var(--text); border-color: var(--line); }
-.sidebar .new-btn svg { color: var(--faint); }
 .sidebar .new-form { margin: 0 0 8px; }
 .sidebar .new-form input { font-size: 12.5px; }
 .session-groups { flex: 1; overflow-y: auto; padding: 0 0 8px; }
@@ -1602,8 +1546,6 @@ button.cwd-head:hover { background: var(--accent-dim); }
 .dot { width: 7px; height: 7px; }
 .dot.running { background: var(--ok); }
 .dot.exited { background: var(--faint); }
-.dot.observed { background: transparent; border: 1px solid var(--accent-strong); }
-.row-flag { font-size: 9.5px; color: var(--faint); border: 1px solid var(--line); border-radius: 999px; padding: 0 5px; }
 .sidebar-foot { flex: 0 0 auto; border-top: 1px solid var(--line); padding: 6px 0 0; display: flex; flex-direction: column; gap: 2px; }
 .side-settings {
   width: 100%;
@@ -1636,7 +1578,6 @@ button.cwd-head:hover { background: var(--accent-dim); }
 }
 .stage { flex: 1; min-height: 0; display: flex; gap: 8px; }
 .stage.panel-hidden .right-panel { display: none; }
-.stage.observed .right-panel { display: none; }
 .session-view {
   flex: 1;
   min-width: 0;
@@ -1678,7 +1619,6 @@ button.cwd-head:hover { background: var(--accent-dim); }
 .chat-head .badge.exited { color: var(--muted); }
 .chat-actions { display: flex; align-items: center; gap: 2px; }
 .chat-actions .icon-btn { width: 26px; height: 26px; }
-.resume-btn { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
 
 /* ---------- timeline ---------- */
 
@@ -1734,7 +1674,6 @@ button.cwd-head:hover { background: var(--accent-dim); }
 .tool-brief { color: var(--faint); font-family: var(--mono-font); font-size: 11.5px; }
 .notice { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 12px; color: var(--muted); background: var(--bg); }
 .notice.error { color: var(--danger); }
-.observed-note { max-width: 760px; margin: 0 auto 12px; color: var(--faint); font-size: 12px; }
 
 /* ---------- composer ---------- */
 
@@ -2191,7 +2130,6 @@ body.resizing-rp .rp-splitter::after,
 body.resizing-dock .dock-splitter::after { background: var(--ring); }
 .rp-splitter:focus-visible, .dock-splitter:focus-visible { outline: none; }
 .stage.panel-hidden .rp-splitter,
-.stage.observed .rp-splitter { display: none; }
 body.resizing, body.resizing * { user-select: none !important; }
 body.resizing-rp, body.resizing-rp * { cursor: col-resize !important; }
 body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }

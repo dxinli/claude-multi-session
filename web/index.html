@@ -107,8 +107,9 @@
 
         <div class="side-proj-head">
           <span>Projects</span>
-          <span class="side-proj-actions" aria-hidden="true">
-            <button type="button" class="icon-only" title="新建会话" id="btn-proj-new">＋</button>
+          <span class="side-proj-actions">
+            <button type="button" class="icon-only" title="全部展开" aria-label="全部展开" id="btn-expand-all">⌄</button>
+            <button type="button" class="icon-only" title="全部收起" aria-label="全部收起" id="btn-collapse-all">⌃</button>
           </span>
         </div>
 
@@ -121,13 +122,6 @@
           <input id="session-search" type="search" placeholder="搜索会话" aria-label="搜索会话">
         </div>
 
-        <button id="btn-new" class="new-btn primary" aria-expanded="false" aria-controls="new-modal">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-               stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <path d="M12 5v14M5 12h14"></path>
-          </svg>
-          <span>新建会话</span>
-        </button>
         <datalist id="new-cwd-list"></datalist>
 
         <p id="session-error" class="error list-error"></p>
@@ -194,13 +188,6 @@
               </header>
               <div id="overview-closed" class="overview-cards"></div>
             </section>
-            <section class="overview-group">
-              <header class="group-head">
-                <h3>观察会话</h3>
-                <span id="overview-observed-count" class="group-count">0</span>
-              </header>
-              <div id="overview-observed" class="overview-cards"></div>
-            </section>
           </div>
         </section>
 
@@ -224,7 +211,6 @@
                 <span id="subtitle" class="subtitle"></span>
               </div>
               <div class="chat-actions">
-                <button id="btn-resume" class="primary resume-btn hidden" title="以 --resume 继续为托管会话">以 resume 继续</button>
                 <div class="dropdown">
                   <button id="btn-session-menu" class="icon-btn hidden" title="会话操作" aria-label="会话操作"
                           aria-haspopup="menu" aria-expanded="false" aria-controls="session-menu">⋯</button>
@@ -250,7 +236,6 @@
                 <button id="timeline-more" type="button" class="ghost hidden">加载更早</button>
                 <p id="timeline-status" class="timeline-status hidden"></p>
               </div>
-              <p id="observed-note" class="observed-note hidden">这是观察会话，只读。需要继续时点击「以 resume 继续」创建托管会话。</p>
               <div id="timeline-items" class="timeline-items"></div>
             </div>
 
