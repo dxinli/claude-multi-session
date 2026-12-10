@@ -180,84 +180,98 @@
               <div class="term-tabs">
                 <span id="terminal-label" class="dock-label">claude</span>
                 <span class="rp-spacer"></span>
+                <span id="copy-status" class="copy-status hidden" role="status">已复制</span>
+                <button id="btn-copy-term" class="mini term-action" type="button"
+                        title="复制终端内容（有选中时复制选中，否则复制当前屏幕）" aria-label="复制终端内容">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                       stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="12" height="12" rx="2"></rect>
+                    <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"></path>
+                  </svg>
+                </button>
                 <div class="pane-search">
                   <input id="term-search" type="search" placeholder="搜索终端输出" aria-label="搜索终端输出">
                   <button id="term-search-prev" type="button" class="mini" title="上一个">↑</button>
                   <button id="term-search-next" type="button" class="mini" title="下一个">↓</button>
                 </div>
+                <button id="btn-tui-input" class="mini term-action hidden" type="button"
+                        title="显示 TUI 输入框（权限弹窗 / 选项界面）">显示输入区</button>
               </div>
               <div id="terminal" class="terminal"></div>
-              <div id="keybar" class="keybar" aria-label="屏幕按键栏">
-                <div class="keyrow">
-                  <button type="button" data-key="esc" title="Escape">Esc</button>
-                  <button type="button" data-key="tab" title="Tab">Tab</button>
-                  <button type="button" data-key="shift-tab" title="Shift+Tab">⇧Tab</button>
-                  <button type="button" id="key-ctrl" class="latch" aria-pressed="false" title="按住 Ctrl 再按字符">Ctrl</button>
-                  <button type="button" data-key="left" aria-label="左方向键">←</button>
-                  <button type="button" data-key="up" aria-label="上方向键">↑</button>
-                  <button type="button" data-key="down" aria-label="下方向键">↓</button>
-                  <button type="button" data-key="right" aria-label="右方向键">→</button>
-                </div>
-                <div class="keyrow">
-                  <button type="button" data-key="enter" title="Enter">Enter</button>
-                  <button type="button" data-key="ctrl-c" title="Ctrl+C">Ctrl-C</button>
-                  <button type="button" data-key="ctrl-d" title="Ctrl+D">Ctrl-D</button>
-                  <button type="button" data-key="ctrl-l" title="Ctrl+L">Ctrl-L</button>
-                  <button type="button" data-key="ctrl-r" title="Ctrl+R">Ctrl-R</button>
-                  <button type="button" data-key="ctrl-u" title="Ctrl+U">Ctrl-U</button>
-                  <button type="button" data-key="ctrl-a" title="Ctrl+A">Ctrl-A</button>
-                  <button type="button" data-key="ctrl-e" title="Ctrl+E">Ctrl-E</button>
-                </div>
-              </div>
             </section>
 
-            <p id="hooks-hint" class="hooks-hint hidden"></p>
-            <section id="permission-shelf" class="permission-shelf hidden" aria-label="权限请求">
-              <div id="permission-cards" class="permission-cards"></div>
-              <p id="permission-note" class="permission-note hidden" role="status"></p>
-            </section>
+              <div id="composer-dock" class="composer-dock">
+                <div id="keybar" class="keybar" aria-label="屏幕按键栏">
+                  <div class="keyrow">
+                    <button type="button" data-key="esc" title="Escape">Esc</button>
+                    <button type="button" data-key="tab" title="Tab">Tab</button>
+                    <button type="button" data-key="shift-tab" title="Shift+Tab">⇧Tab</button>
+                    <button type="button" id="key-ctrl" class="latch" aria-pressed="false" title="按住 Ctrl 再按字符">Ctrl</button>
+                    <button type="button" data-key="left" aria-label="左方向键">←</button>
+                    <button type="button" data-key="up" aria-label="上方向键">↑</button>
+                    <button type="button" data-key="down" aria-label="下方向键">↓</button>
+                    <button type="button" data-key="right" aria-label="右方向键">→</button>
+                  </div>
+                  <div class="keyrow">
+                    <button type="button" data-key="enter" title="Enter">Enter</button>
+                    <button type="button" data-key="ctrl-c" title="Ctrl+C">Ctrl-C</button>
+                    <button type="button" data-key="ctrl-d" title="Ctrl+D">Ctrl-D</button>
+                    <button type="button" data-key="ctrl-l" title="Ctrl+L">Ctrl-L</button>
+                    <button type="button" data-key="ctrl-r" title="Ctrl+R">Ctrl-R</button>
+                    <button type="button" data-key="ctrl-u" title="Ctrl+U">Ctrl-U</button>
+                    <button type="button" data-key="ctrl-a" title="Ctrl+A">Ctrl-A</button>
+                    <button type="button" data-key="ctrl-e" title="Ctrl+E">Ctrl-E</button>
+                  </div>
+                </div>
 
-            <form id="prompt-form" class="composer">
-              <div id="command-pop" class="command-pop hidden" role="listbox" aria-label="命令补全">
-                <div id="command-list" class="command-list"></div>
+                <p id="hooks-hint" class="hooks-hint hidden"></p>
+                <section id="permission-shelf" class="permission-shelf hidden" aria-label="权限请求">
+                  <div id="permission-cards" class="permission-cards"></div>
+                  <p id="permission-note" class="permission-note hidden" role="status"></p>
+                </section>
+
+                <form id="prompt-form" class="composer">
+                  <div id="command-pop" class="command-pop hidden" role="listbox" aria-label="命令补全">
+                    <div id="command-list" class="command-list"></div>
+                  </div>
+                  <div class="composer-toolbar">
+                    <button type="button" class="tool-btn" data-md="bold" title="粗体"><b>B</b></button>
+                    <button type="button" class="tool-btn" data-md="italic" title="斜体"><i>I</i></button>
+                    <button type="button" class="tool-btn" data-md="code" title="行内代码">&lt;/&gt;</button>
+                    <button type="button" class="tool-btn" data-md="link" title="链接">⌁</button>
+                    <button type="button" class="tool-btn" data-md="list" title="列表">≡</button>
+                    <span class="composer-tool-spacer"></span>
+                    <button type="button" id="btn-attach" class="tool-btn attach" title="添加图片（也可直接粘贴或拖入）" aria-label="添加图片">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                        <circle cx="8.5" cy="9.5" r="1.5"></circle>
+                        <path d="M21 15l-5-5L5 20"></path>
+                      </svg>
+                    </button>
+                    <input id="image-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+                  </div>
+                  <div id="attachments" class="attachments hidden" aria-label="图片附件"></div>
+                  <textarea id="prompt-input" rows="1" placeholder="Ask Claude…（Enter 发送，Shift+Enter 换行，/ 查看命令）" title="Enter 发送，Shift+Enter 换行，/ 查看命令" aria-label="Prompt（Enter 发送，Shift+Enter 换行，/ 查看命令）"></textarea>
+                  <div class="composer-bar">
+                    <button type="button" id="chip-mode" class="chip" title="切换权限模式（和终端里的 Shift+Tab 相同）"><span class="chip-dot"></span><span id="chip-mode-label">Ask</span> <span class="chev">⌄</span></button>
+                    <button type="button" id="chip-model" class="chip" title="在终端中打开模型选择器"><span class="chip-star">✳</span><span id="chip-model-label">模型</span> <span class="chev">⌄</span></button>
+                    <span class="composer-spacer"></span>
+                    <button type="button" id="ctx-meter" class="ctx-meter" title="最近一次请求的上下文 token；点击在终端打开 /context">—</button>
+                    <button id="prompt-send" type="submit" class="send" title="发送" aria-label="发送">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path>
+                      </svg>
+                    </button>
+                  </div>
+                  <p id="prompt-error" class="error prompt-error"></p>
+                  <div class="composer-foot">
+                    <span id="composer-branch" class="branch">—</span>
+                    <span class="diffstat"><span id="composer-add" class="add">+0</span> <span id="composer-del" class="del">-0</span></span>
+                  </div>
+                </form>
               </div>
-              <div class="composer-toolbar">
-                <button type="button" class="tool-btn" data-md="bold" title="粗体"><b>B</b></button>
-                <button type="button" class="tool-btn" data-md="italic" title="斜体"><i>I</i></button>
-                <button type="button" class="tool-btn" data-md="code" title="行内代码">&lt;/&gt;</button>
-                <button type="button" class="tool-btn" data-md="link" title="链接">⌁</button>
-                <button type="button" class="tool-btn" data-md="list" title="列表">≡</button>
-                <span class="composer-tool-spacer"></span>
-                <button type="button" id="btn-attach" class="tool-btn attach" title="添加图片（也可直接粘贴或拖入）" aria-label="添加图片">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-                       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-                    <circle cx="8.5" cy="9.5" r="1.5"></circle>
-                    <path d="M21 15l-5-5L5 20"></path>
-                  </svg>
-                </button>
-                <input id="image-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-              </div>
-              <div id="attachments" class="attachments hidden" aria-label="图片附件"></div>
-              <textarea id="prompt-input" rows="1" placeholder="Ask Claude…（Enter 发送，Shift+Enter 换行，/ 查看命令）" title="Enter 发送，Shift+Enter 换行，/ 查看命令" aria-label="Prompt（Enter 发送，Shift+Enter 换行，/ 查看命令）"></textarea>
-              <div class="composer-bar">
-                <button type="button" id="chip-mode" class="chip" title="切换权限模式（和终端里的 Shift+Tab 相同）"><span class="chip-dot"></span><span id="chip-mode-label">Ask</span> <span class="chev">⌄</span></button>
-                <button type="button" id="chip-model" class="chip" title="在终端中打开模型选择器"><span class="chip-star">✳</span><span id="chip-model-label">模型</span> <span class="chev">⌄</span></button>
-                <span class="composer-spacer"></span>
-                <button type="button" id="ctx-meter" class="ctx-meter" title="最近一次请求的上下文 token；点击在终端打开 /context">—</button>
-                <button id="prompt-send" type="submit" class="send" title="发送" aria-label="发送">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-                       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path>
-                  </svg>
-                </button>
-              </div>
-              <p id="prompt-error" class="error prompt-error"></p>
-              <div class="composer-foot">
-                <span id="composer-branch" class="branch">—</span>
-                <span class="diffstat"><span id="composer-add" class="add">+0</span> <span id="composer-del" class="del">-0</span></span>
-              </div>
-            </form>
           </section>
         </div>
       </main>
