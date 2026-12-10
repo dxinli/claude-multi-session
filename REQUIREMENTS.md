@@ -13,6 +13,7 @@
 - 桌面应用（Wails、MyGo）进入 MVP（见 ADR 0003）。
 - 其他 CLI（codex、gemini、grok）。一个 **Session** 只运行 `claude`（见 ADR 0004）。
 - 文件浏览与编辑、git 面板、通知、多用户、多主机、会话录制、全文搜索。
+- 任务看板的列表视图、甘特图、附件、`taskctl` 式 CLI、自动认领与 Git branch/worktree 自动化。
 - 替换或修改 `claude-code-ui`；它作为独立工具保留。
 
 ## 用户与界面
@@ -33,6 +34,15 @@
 - R6. `claude` 进程退出后，**Session State** 变为 `exited`；**Session** 留在列表里并保留最后的 **Live Output**，可以重启或关闭。
 - R7. 重启默认用 `claude --resume <Claude Session ID>` 接回同一对话，也提供“新对话”。
 - R8. 超过 7 天的 `exited` **Session** 自动删除；操作者可以随时关闭任意 **Session**。
+
+### 任务看板
+
+- R18. 未选 **Session** 时主区默认显示 **Task Board**；标题栏可在「会话 / 任务」之间切换。看板不再显示会话观察卡片。
+- R19. 操作者可以创建 **Project**（名称、任务前缀、工作目录、README）并在项目间切换；任务编号为 `<前缀>-<n>`。
+- R20. 操作者可以创建、编辑、删除 **Task**，字段包括标题、描述、七种 **Task Status**、优先级、标签、负责人、起止日期、父任务、阻塞任务与分支；看板按状态分七列，支持跨列拖拽。
+- R21. **Task** 详情显示活动时间线与评论；描述、评论和项目 README 支持 Markdown（含表格），不支持 mermaid。
+- R22. 每次任务更新都带 **Task Version**；两个窗口冲突时后写入方收到 409 并刷新，不静默覆盖。
+- R23. 任务可以「在会话中打开」：聚焦存活的 **Linked Session**、提示重启已退出的会话，或按项目工作目录新建 Session；不自动改任务状态或切分支。
 
 ### 终端
 
@@ -60,3 +70,4 @@
 - A1. 从 Windows 浏览器经 Tailscale，在项目目录中新建的 **Session** 显示 **TUI**；`/ship` 与 `/steward` 出现在补全中并能启动；会话由 tmux 支撑，页面刷新和服务重启后依然存在。
 - A2. 手机上同一页面能读取输出并输入；按键栏能发送 Escape、Tab 和 Ctrl。
 - A3. 端口被占用时产生 R14 所述的清晰错误。
+- A4. 浏览器默认落在 **Task Board**；创建项目与任务、跨列拖拽、评论、Markdown 表格与版本冲突提示可用；手机宽度下看板列横向滚动，页面本身没有横向溢出。

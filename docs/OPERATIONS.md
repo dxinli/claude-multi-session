@@ -91,8 +91,8 @@ claude update
 
 ## 终端、Composer 与权限
 
-- 打开页面先看到空状态：选择左侧会话，或点标题栏 `+` 新建。选中 **Session** 后主区直接是全页 Claude TUI，不用再点“终端”。
-- 工作区：顶部会话标签，左侧项目/会话栏（Projects、搜索、全部展开/收起、最近关闭），主区终端，底部 **Composer**。不再有总览、Timeline 与右栏；终端与 Composer 之间是权限货架。
+- 打开页面先看到**任务看板**（未选会话时的默认总览）：可以创建项目、建任务、拖列改状态。选择左侧会话后主区直接是全页 Claude TUI，不用再点“终端”；标题栏「会话 / 任务」可随时切回看板。
+- 工作区：顶部「会话 / 任务」切换与会话标签，左侧工作目录/会话栏（搜索、全部展开/收起、最近关闭），主区终端或任务看板，底部 **Composer**。不再有会话观察卡片、Timeline 与右栏；终端与 Composer 之间是权限货架。
 - 终端常驻并自动 fit：切换会话时 WebSocket 重连，先用 `scrollback` 重置屏幕再写实时输出；终端顶部可搜索输出，手机底部有 **Key Bar**。会话退出后终端显示退出提示，可从会话菜单重启。
 - **Composer** 固定在终端下方，只在托管会话显示：Enter 发送、Shift+Enter 换行。格式工具写入 Markdown；Ask 芯片显示最新权限模式，点击等同终端 Shift+Tab；模型芯片显示最近使用的模型，点击打开终端模型选择器；上下文芯片显示最近一次请求的输入 token，点击打开 `/context`。输入 `/` 时出现命令补全（内置 + 项目/用户命令），上下键选择、Enter/Tab 填入。文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。
 - 图片：点回形针选择文件，或直接粘贴/拖入 composer。只接受 PNG、JPEG、GIF、WebP，单张上限 10 MiB；上传后显示缩略图，发送时在提示末尾追加 `[图片附件]` 与绝对路径。文件保存在 `<cwd>/.claude-multi-session/uploads/`，目录自带 `.gitignore`（`*`），不会污染项目 git status；关闭会话不会自动删除这些文件。多行文本与附件段落用 bracketed paste 一次写入，不会逐行提交。
@@ -100,6 +100,18 @@ claude update
 - 需要审批时，权限货架出现在终端与 **Composer** 之间：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。选「去终端处理」会聚焦终端，让原生弹窗可见。
 - 若权限货架提示“尚未接受 workspace trust”，说明该 Working Directory 还没有接受 Claude 的信任对话框；hooks 与权限卡片在信任前都不会运行。在终端接受后，下一次事件会自动生效。服务不会写全局配置。
 - 侧栏底部的「最近关闭」可展开 7 天内的关闭记录，按是否有 **Claude Session ID** 提供「恢复」或「新对话」，并可「删除」。
+
+## 任务看板
+
+- 入口：标题栏「任务」，或未选会话时默认落在看板。看板顶部左侧是项目切换（菜单里有「项目设置」「创建项目」），右侧是搜索、优先级/负责人筛选与「+ 新建任务」。
+- 首次使用：点「创建项目」，填项目名、可选的任务前缀（留空按项目名生成）和已存在的工作目录绝对路径。任务编号形如 `CMS-1`。每个项目还有一份 Markdown README，点项目名旁的文档图标编辑。
+- 七种状态：待立项、等待认领、处理中、等你确认、遇到阻碍、完成、取消。跨列拖拽卡片即改状态；触屏或键盘可在详情抽屉的状态下拉里改。列内不提供手动排序，按优先级 → 截止日期 → 更新时间排。
+- 新建任务：列头 `+` 会预填该列状态，或点右上角「+ 新建任务」。标题必填；描述、标签、负责人、起止日期、分支可选。描述与评论支持 Markdown（含表格），不支持 mermaid。
+- 任务详情：点卡片打开右侧抽屉。可编辑状态、优先级、负责人、日期、父任务、阻塞任务、分支、标签与描述；也可以看活动时间线、写评论、删除任务。父任务与阻塞任务必须属于同一项目，且不能形成环。
+- 「在会话中打开」：已有存活会话就聚焦；会话已退出会提示是否重启；没有会话就按项目工作目录新建一个托管 Session，并把 `sessionId` 记回任务。它不会自动改任务状态、不会注入提示、不会切分支。
+- 并发：拖拽/保存都带任务 `version`。两个窗口同时改同一张卡时，后写入的一方收到 409，页面提示「任务已被其他窗口修改」并刷新，不会静默覆盖。
+- 数据：`<stateDir>/tasks.db`（SQLite，WAL）。备份时连同 `tasks.db-wal` / `tasks.db-shm` 一起复制，或先停服务再复制；Session 与 Terminal 仍用各自的 JSON。
+- 第一版不含：列表视图、甘特图、附件、`taskctl` 式 CLI、自动认领、多用户、Git branch/worktree 自动绑定。任务也不是 GitHub issue，不要和 tracker 上的 ticket 混用。
 
 ## hooks 实时事件与信任
 
@@ -201,7 +213,7 @@ claude update
 
 - `/timeline` 读取 `<projectsDir>/<encoded-cwd>/<claude-session-id>.jsonl`。`projectsDir` 默认 `~/.claude/projects`，可在 `config.json` 覆盖；手工验收时也可指向独立的 fixture 目录。页面只用它读取 Composer 元数据。
 - 编码规则是 cwd 中每个非 `[A-Za-z0-9]` 的 UTF-16 code unit 变成 `-`，不可逆；不要从目录名反推 cwd。
-- 网页不请求外部网络：xterm 5.5.0、addon-fit 0.10.0、addon-search 0.15.0 都内嵌在二进制里，版本与 sha256 记录在 `web/vendor/*/VERSION`。
+- 网页不请求外部网络：xterm 5.5.0、addon-fit 0.10.0、addon-search 0.15.0、marked 12.0.2、DOMPurify 3.1.6 都内嵌在二进制里，版本与 sha256 记录在 `web/vendor/*/VERSION`。
 - 权限卡片由 PermissionRequest hook 驱动：网页允许/拒绝时结果直接回给 hook；去终端、超时或服务不可达时回落原生弹窗。权限历史仍以 Transcript 与终端为准；页面不再渲染 Timeline。
 
 ## 日志与状态
@@ -209,5 +221,6 @@ claude update
 - 日志：`journalctl --user -u claude-multi-session -f`
 - 配置：`~/.config/claude-multi-session/config.json`（0600）
 - 状态：`~/.local/state/claude-multi-session/sessions.json`
+- 任务看板：`~/.local/state/claude-multi-session/tasks.db`（SQLite，WAL；同目录的 `-wal`/`-shm` 是运行期文件）
 - per-session hooks settings：`~/.local/state/claude-multi-session/settings/<Session ID>.json`（0600）
 - tmux：`tmux -L cms ls`（私有 server；除非调试，不要在这里直接管理会话）
