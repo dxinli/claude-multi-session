@@ -103,12 +103,16 @@ _避免_：终端、终端模拟器、管道
 _避免_：终端、TTY、shell
 
 **Composer**（输入区）：
-终端下方的增强输入区：格式工具、权限/模型芯片、上下文用量、图片附件、斜杠命令补全与发送按钮。它经 **Attach PTY** 把文本写进 TUI，不单独保存对话；终端仍是唯一的事实来源。它与 **Key Bar**、权限卡片同处底部 dock；**Session** 默认裁掉 TUI 自己的输入框，由 Composer 取代（可用「显示输入区」临时恢复）。
+终端下方的增强输入区：格式工具、权限/模型芯片、上下文用量、图片附件、斜杠命令补全与发送按钮。它经 **Attach PTY** 把文本写进 TUI，不单独保存对话；终端仍是唯一的事实来源。它与 **Key Bar**、权限卡片同处底部 dock。**当前状态**：暂时隐藏（#70 / ADR-0008），TUI 自己的输入框重新可见；代码与接口保留，后续决定重做或删除。
 _避免_：Prompt Box、聊天输入框
 
 **Image Attachment**（图片附件）：
-**Composer** 上传到 `<cwd>/.claude-multi-session/uploads/` 的图片。提示里只写绝对路径，由 TUI 识别或在需要时由 `Read` 读取；它不是内嵌图片内容块。上传目录自带 `.gitignore`，不进入项目 git status。
+此前由 **Composer** 上传到 `<cwd>/.claude-multi-session/uploads/` 的图片。提示里只写绝对路径，由 TUI 识别或在需要时由 `Read` 读取；它不是内嵌图片内容块。Composer 暂停后，网页不再提供这条输入路径；上传目录自带 `.gitignore`，不会进入项目 git status。
 _避免_：内嵌图片、base64 图片
+
+**Image Strip**（图片条）：
+终端上方的只读缩略图行，展示当前 **Session** 的 **Transcript** 中人类 prompt 里的图片。图片字节按 ID 单独读取，不在列表里携带 base64；不提供上传、路径注入或在 xterm 内嵌渲染。有图时出现，可折叠，折叠状态存本浏览器。
+_避免_：图片附件、内嵌图片、终端图片
 
 **Multiplexer**（复用器）：
 在程序与客户端之间插入一层：为每个 pane 管理 PTY、维护自己的屏幕网格与 scrollback、支持 detach/attach。tmux 属于此类；它自带 headless 的终端模拟，但不是像素渲染器。

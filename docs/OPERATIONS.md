@@ -89,16 +89,16 @@ claude update
 | GET | `/api/sessions/{id}/file?path=` | 工作区文件内容；二进制/超过 512 KiB 只返回元数据；路径逃逸 400 |
 | GET | `/api/sessions/{id}/commands` | 斜杠命令补全：内置 + 项目/用户 `.claude/commands` + `.claude/skills` |
 
-## 终端、Composer 与权限
+## 终端、图片条与权限
 
 - 打开页面先看到**任务看板**（未选会话时的默认总览）：可以创建项目、建任务、拖列改状态。选择左侧会话后主区直接是全页 Claude TUI，不用再点“终端”；标题栏「会话 / 任务」可随时切回看板。
-- 工作区：顶部「会话 / 任务」切换与会话标签，左侧工作目录/会话栏（搜索、一个批量展开/收起按钮、最近关闭），主区终端或任务看板，右侧 **右栏**（changes / files / graph / terminal），底部 **Composer**。不再有会话观察卡片与 Timeline；终端与 Composer 之间是权限货架。右栏可拖动分隔条调整宽度，标题栏面板按钮收起；≤1023px 时右栏是右侧抽屉。terminal 页签只列独立 Shell，Session 的终端必须从会话标签进入。
+- 工作区：顶部「会话 / 任务」切换与会话标签，左侧工作目录/会话栏（搜索、一个批量展开/收起按钮、最近关闭），主区终端或任务看板，右侧 **右栏**（changes / files / graph / terminal），底部 dock 是 **Key Bar** 与权限货架；有图片时终端上方出现只读 **Image Strip**。不再有会话观察卡片与 Timeline。右栏可拖动分隔条调整宽度，标题栏面板按钮收起；≤1023px 时右栏是右侧抽屉。terminal 页签只列独立 Shell，Session 的终端必须从会话标签进入。
 - 终端常驻并自动 fit：切换会话时 WebSocket 重连，先用 `scrollback` 重置屏幕再写实时输出；终端顶部可搜索输出，手机底部有 **Key Bar**。会话退出后终端显示退出提示，可从会话菜单重启。在 TUI 终端里按 `Ctrl+Enter` / `Cmd+Enter` 会发送 `Ctrl+J`，这是 Claude Code 的换行键（浏览器事件里的 Enter 会直接提交）。
-- **Composer** 固定在终端下方，只在托管会话显示：Enter 发送、Shift+Enter 或 Ctrl+Enter 换行。格式工具写入 Markdown；权限芯片显示最新权限模式，点击选择 Ask before edits / Edit automatically / Plan mode / Auto mode（运行时用 Shift+Tab 切换并校验）；模型芯片显示最近使用的模型，点击向终端发送 `/model` 打开原生选择器，列表跟随当前 Claude Code 环境，键盘焦点交给终端直到选择结束；上下文芯片显示最近一次请求的输入 token 与占比，点击打开 `/context`。焦点不在终端时按 Escape 会转发给 TUI 中断当前任务，而不是退出会话视图。输入 `/` 时出现命令补全（内置 + 项目/用户命令），上下键选择、Enter/Tab 填入。文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。
-- 图片：点回形针选择文件，或直接粘贴/拖入 composer。只接受 PNG、JPEG、GIF、WebP，单张上限 10 MiB；上传后显示缩略图，发送时在提示末尾追加 `[图片附件]` 与绝对路径。文件保存在 `<cwd>/.claude-multi-session/uploads/`，目录自带 `.gitignore`（`*`），不会污染项目 git status；关闭会话不会自动删除这些文件。多行文本与附件段落用 bracketed paste 一次写入，不会逐行提交。
+- **Composer 暂停**（ADR-0008）：终端下方不再渲染 Composer 表单，TUI 自己的输入框、原生选择器和权限弹窗可见并获得焦点。格式工具、权限/模型/上下文芯片、斜杠命令补全与图片上传暂时不可用；Key Bar 与权限卡片仍然工作。
+- **Image Strip**：只读展示当前会话人类 prompt 中粘贴过的图片。终端上方有图时才出现，缩略图横向排列、可折叠，点击查看原图；没有图片时不占空间。数据来自 Transcript 的 image 块，不包含 tool_result、sidechain 或截图类图片。网页不提供上传或路径注入；Composer 暂停后，网页端暂时不能插入图片，只有本地 TUI 粘贴的图片会出现在这里。
 - 页脚显示 Git 分支与工作区 +/-；右栏 changes 读取 `GET /api/sessions/{id}/git` 与 `/git/diff`，files 读取 `/files` 与 `/file`，graph 读取 `/git/log`；都是只读，不提供提交、回滚或文件编辑。
 - 终端里选中文本后，`Ctrl+Shift+C`、`Cmd+C` 或有选区时的 `Ctrl+C` 复制选区（无选区的 `Ctrl+C` 仍发送中断）；右键选区有「复制选中」。标签栏的复制按钮在有选区时复制选区，否则复制当前可见屏幕。
-- 需要审批时，权限货架出现在终端与 **Composer** 之间：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。选「去终端处理」会聚焦终端，让原生弹窗可见。
+- 需要审批时，权限货架出现在终端下方：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。选「去终端处理」会聚焦终端，让原生弹窗可见。
 - 若权限货架提示“尚未接受 workspace trust”，说明该 Working Directory 还没有接受 Claude 的信任对话框；hooks 与权限卡片在信任前都不会运行。在终端接受后，下一次事件会自动生效。服务不会写全局配置。
 - 侧栏底部的「最近关闭」可展开 7 天内的关闭记录，按是否有 **Claude Session ID** 提供「恢复」或「新对话」，并可「删除」。
 
@@ -160,12 +160,12 @@ claude update
 自动化测试用桩程序代替 `claude`；真实 TUI 按下面步骤手工验收，验收结果记录在 `docs/acceptance.md`。本节只列步骤，不代表已经执行。
 
 1. 打开页面并登录，点标题栏 `+` 新建一个 **Session**，工作目录选一个项目根目录。
-2. 选中会话后应直接看到全页 Claude TUI，不需要再点终端按钮；Composer 在终端下方，权限货架在两者之间（未信任目录时会先显示提示）。
-3. 在 Composer 发送一句简单 prompt；确认它出现在 TUI 中并开始回答。页面不再显示 Timeline 或 Tool Card。在 TUI 本身按 `Ctrl+Enter`，输入框应换行而不是提交；再按 Enter 发送。
-4. 在 Composer 粘贴或选择一张 PNG/JPEG 图片，确认出现缩略图；发送后 TUI 收到 `[图片附件]` 与绝对路径，Claude 能描述图片内容（若 TUI 未把路径识别为附件，它会用 `Read` 读取）。再发送一段多行文本，确认只提交一次、不会逐行触发。
+2. 选中会话后应直接看到全页 Claude TUI，不需要再点终端按钮；TUI 自己的输入框可见并获得焦点，终端下方是 Key Bar 与权限货架（未信任目录时会先显示提示），页面不显示 Composer。
+3. 在 TUI 输入框发送一句简单 prompt；确认它出现在 TUI 中并开始回答。页面不再显示 Timeline 或 Tool Card。在 TUI 本身按 `Ctrl+Enter`，输入框应换行而不是提交；再按 Enter 发送。
+4. 在本地终端/TUI 中粘贴一张 PNG/JPEG 图片并提交：终端上方的 **Image Strip** 应在 5 秒内出现该图片的缩略图；点击缩略图能看原图，刷新页面后仍在，折叠后再刷新仍保持折叠。网页端不应出现 Composer 或上传按钮。
 5. 在终端顶部搜索输出、滚动 scrollback；手机宽度下确认底部 **Key Bar** 可发送常用按键。
-6. 再新建一个会话并在两个会话之间切换：终端必须重连并回放各自的 scrollback，输出不能串流，尺寸随 Composer/权限货架变化重新 fit。
-7. 输入 `/shi`，补全列表应出现 `/ship` 与 `/steward (ship:steward)`。按 Escape 关闭补全列表，**不要按回车**：执行 `/ship`、`/steward` 会产生提交、推送和长时间监视等副作用。
+6. 再新建一个会话并在两个会话之间切换：终端必须重连并回放各自的 scrollback，输出不能串流，尺寸随 Image Strip/权限货架变化重新 fit。
+7. 在 TUI 输入框输入 `/shi`，补全列表应出现 `/ship` 与 `/steward (ship:steward)`。按 Escape 关闭补全列表，**不要按回车**：执行 `/ship`、`/steward` 会产生提交、推送和长时间监视等副作用。
 8. 调整浏览器窗口大小，终端尺寸跟随；刷新页面后终端 **Replay** 仍显示 TUI。
 9. 在 TUI 里输入 `/exit` 退出 `claude`。侧栏显示“已退出 · 退出码 N”，终端显示退出提示。
 10. 从会话菜单点“重启”：TUI 回来，`claude` 通过 `--resume` 接着原对话。再退出，点“新对话”并确认：从空对话开始。
@@ -177,7 +177,7 @@ claude update
 
 1. 打开页面先看到空状态；375 px 宽度下不应出现横向滚动条。
 2. 顶部 ☰ 打开侧栏抽屉（按目录分组），点遮罩或 ✕ 收起；选中会话后抽屉自动关闭。
-3. 会话标签横向滚动；主区终端占满剩余宽度，Composer 固定在底部并避开安全区，不会被软键盘顶出屏幕。
+3. 会话标签横向滚动；主区终端占满剩余宽度，TUI 自己的输入框在终端底部；有图片时终端上方出现可折叠的 **Image Strip**，缩略图横向滚动，页面不出现横向滚动条。
 4. 终端底部 **Key Bar** 发送 `Esc`、`Tab`、`⇧Tab`、`Enter`、方向键与 `Ctrl-C/D/L/R/U/A/E`。点一次 `Ctrl` 高亮，下一次字符输入以 Ctrl 组合发送并自动释放；锁定后按方向键只发送方向键。
 5. 点侧栏底部 Settings 打开设置：切换深/浅主题、终端字体族、字号（12–28）、光标闪烁；还能看到 claude 版本并使用“更新 claude”。刷新页面后设置仍在（保存在本浏览器 `localStorage`）。
 6. 字号只改变本浏览器的终端绘制与换行，不改变会话的 **Terminal Size**；另一台设备看到的网格不变。
@@ -193,7 +193,7 @@ claude update
 ## 纯终端（Shell Terminal）
 
 - 新建：标题栏的终端图标，或空状态里的「新建终端」。新终端默认使用当前 **Session** 的 **Working Directory**；没有选中会话时使用配置 roots 的第一个目录。
-- 右栏 **terminal** 页签是终端标签栏 + 内嵌 xterm：每个独立 Shell 一个标签（`Terminal N`、运行/退出状态、关闭按钮），点击切换并重新 Attach `/api/terminals/{id}/ws`；`+ 新建` 创建终端后直接显示在这个区域，不再跳到主区。Session 的终端不出现在这里，只能从会话标签进入。
+- 右栏 **terminal** 页签是终端标签栏 + 内嵌 xterm：每个独立 Shell 一个标签（`Terminal N`、运行/退出状态、关闭按钮），点击切换并重新 Attach `/api/terminals/{id}/ws`；`+ 新建` 创建终端后直接显示在这个区域，不再跳到主区。这个 xterm 没有 **Image Strip** 或权限货架；Session 的终端不出现在这里，只能从会话标签进入。
 - 终端在独立的 tmux 会话 `cmst_<id>` 中运行 `$SHELL -l`，元数据存在 `<stateDir>/terminals.json`。服务重启后仍按 tmux 会话恢复；刷新页面会重连并回放 scrollback。
 - 与 Claude **Session** 完全隔离：不产生 hooks、不写 `sessions.json`、不出现在权限卡片或会话标签里；反之 Session 也不出现在 terminal 标签栏。
 - 手工验收：在右栏 terminal 页签新建终端，`cd` 到其他目录、运行 `ls` 与 `vim` 等全屏程序；再建一个终端确认出现第二个标签，来回切换确认输出不串流、主区的 Session 终端不被替换；调整窗口与侧栏，确认 xterm 重新 fit；刷新页面确认回放；重启服务确认终端仍在；关闭标签确认 tmux 会话消失。
@@ -212,7 +212,7 @@ claude update
 
 ## Transcript 与前端资产
 
-- `/timeline` 读取 `<projectsDir>/<encoded-cwd>/<claude-session-id>.jsonl`。`projectsDir` 默认 `~/.claude/projects`，可在 `config.json` 覆盖；手工验收时也可指向独立的 fixture 目录。页面只用它读取 Composer 元数据。
+- `/timeline` 与 `/images` 读取 `<projectsDir>/<encoded-cwd>/<claude-session-id>.jsonl`。`projectsDir` 默认 `~/.claude/projects`，可在 `config.json` 覆盖；手工验收时也可指向独立的 fixture 目录。Composer 暂停后页面不再轮询 `/timeline` 的元数据，只用 `/images` 读取图片列表。
 - 编码规则是 cwd 中每个非 `[A-Za-z0-9]` 的 UTF-16 code unit 变成 `-`，不可逆；不要从目录名反推 cwd。
 - 网页不请求外部网络：xterm 5.5.0、addon-fit 0.10.0、addon-search 0.15.0、marked 12.0.2、DOMPurify 3.1.6 都内嵌在二进制里，版本与 sha256 记录在 `web/vendor/*/VERSION`。
 - 权限卡片由 PermissionRequest hook 驱动：网页允许/拒绝时结果直接回给 hook；去终端、超时或服务不可达时回落原生弹窗。权限历史仍以 Transcript 与终端为准；页面不再渲染 Timeline。

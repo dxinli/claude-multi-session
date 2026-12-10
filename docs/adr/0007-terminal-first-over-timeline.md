@@ -1,6 +1,6 @@
 # 终端优先：会话主视图是全页 TUI，Timeline 退出主界面
 
-**状态**：已接受。取代 ADR-0005。2026-12-10 由 #66 部分修订：恢复只读右栏（changes / files / graph），并加入独立 Shell 的 terminal 标签页；Timeline 与总览仍退出主界面。
+**状态**：已接受。取代 ADR-0005。2026-12-10 由 #66 部分修订：恢复只读右栏（changes / files / graph），并加入独立 Shell 的 terminal 标签页；Timeline 与总览仍退出主界面。2026-12-10 由 #70 / ADR-0008 部分取代：Composer 暂停，TUI 原生输入与只读图片条接替。
 
 ADR-0002 曾决定“浏览器是包住真实 TUI 的一层外壳”，ADR-0005 又把主界面改成 Timeline、终端降为逃生口。实际使用中 Timeline 与终端显示的是同一段对话，维护两条渲染路径没有带来足够价值；Timeline 也无法把图片或其他富输入交给 TUI。现在把主界面交还给终端。
 

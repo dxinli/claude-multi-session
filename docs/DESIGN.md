@@ -8,7 +8,7 @@
 一个 Go 二进制运行在 WSL 主机上。它通过 HTTP 提供一个内嵌页面，并为每次 **Attach** 提供一个 WebSocket。
 
 ```
-浏览器（xterm.js + Composer）
+浏览器（xterm.js + Image Strip）
    │  HTTP：会话列表、Prompt Box、权限决定、新建/重命名/重启/关闭、版本/更新
    │  WS：  终端 input ↓，output/scrollback ↑；/api/events hook 事件 ↑
    ▼
@@ -18,7 +18,7 @@ Go 服务 ── tmux (-L cms) ── pane ── claude (TUI)
    │            │                        └── hooks → 127.0.0.1/api/hooks/<id>/<token>
    │            └── pipe-pane ── FIFO ── Live Output
    ├── Attach PTY（键盘输入，输出被丢弃）
-   └── Transcript（~/.claude/projects/<encoded-cwd>/<id>.jsonl）── /timeline（Composer 元数据）
+   └── Transcript（~/.claude/projects/<encoded-cwd>/<id>.jsonl）── /timeline（只读 API）、/images（图片条）
 ```
 
 每个 **Session** 拥有：
@@ -29,12 +29,12 @@ Go 服务 ── tmux (-L cms) ── pane ── claude (TUI)
 - 指向该 tmux 会话的一个 **Attach PTY**；
 - 一个承载 **Live Output** 的 `pipe-pane` FIFO；
 - 一个 1 MiB 的 **Live Output** 环形缓冲区，用于 **Replay**；
-- 一个由 **Claude Session ID** 定位的 **Transcript**，用于 **Composer** 元数据与可选的 Timeline 视图模型；
+- 一个由 **Claude Session ID** 定位的 **Transcript**，用于 **Image Strip**、可选的 Timeline 视图模型与（暂停中的）**Composer** 元数据；
 - 一份 0600 的 per-session settings 文件（`--settings` 注入）与一个只存在状态目录里的 hook token；
 - 内存中的 **Activity** 与由 hooks 推送的权限卡片状态；
 - 零个或多个 **Attach** 订阅者。
 
-浏览器的主界面是终端（ADR-0007）：**Live Output** 经 xterm.js 渲染，**Composer** 经 **Attach PTY** 写入同一个 TUI。**Timeline** 不再渲染；它的视图模型只用于给 **Composer** 读取模型、权限模式与上下文用量，数据仍来自 **Transcript** 与 hooks。
+浏览器的主界面是终端（ADR-0007）：**Live Output** 经 xterm.js 渲染，输入直接写在 TUI 自己的输入框里。**Composer** 暂停（ADR-0008），终端上方保留一条只读 **Image Strip**，从 **Transcript** 的人类 prompt 里读取 TUI 实际收到的图片。**Timeline** 不渲染；它的视图模型仍可由 API 调用者使用，数据来自 **Transcript** 与 hooks。
 
 管理器只管理自己创建（或启动时收养）的 **Session**；它不扫描、也不展示外部 `claude` 进程的对话。
 
@@ -59,7 +59,7 @@ internal/session           Manager、Session、环形缓冲、元数据、生命
 internal/terminal          Manager、Shell Terminal、PTY/FIFO/Replay、terminals.json
 internal/taskboard         任务看板 SQLite 存储、任务编号、版本并发、阻塞关系与活动
 internal/hooks             per-session settings、hook 事件模型、workspace trust
-internal/transcript        定位/解析/分页 Transcript，生成 Timeline/Composer 元数据视图模型
+internal/transcript        定位/解析/分页 Transcript，生成 Timeline 视图模型、图片引用（Image Strip）与 Composer 元数据
 internal/claude            版本、更新、二进制路径解析
 internal/server            HTTP 处理器、鉴权、WebSocket、hook 端点与事件广播
 web/                       内嵌页面（index.html、app.js、style.css、vendor）
@@ -196,7 +196,7 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 {"type":"permission_resolved","sessionId":"<Session ID>","activity":"running","cardId":"...","decision":"allow"}
 ```
 
-`hook` 帧的 `event` 是 Claude Code hook 的原始字段；`activity` 是事件处理后的 **Activity**。`permission` 与 `permission_resolved` 是权限卡片挂起与解决的通知。每帧只广播给匹配的订阅者；慢客户端丢帧，页面用 5 秒轮询的会话列表、Composer 元数据与 Git 状态补齐。
+`hook` 帧的 `event` 是 Claude Code hook 的原始字段；`activity` 是事件处理后的 **Activity**。`permission` 与 `permission_resolved` 是权限卡片挂起与解决的通知。每帧只广播给匹配的订阅者；慢客户端丢帧，页面用 5 秒轮询的会话列表、**Image Strip** 与 Git 状态补齐。
 
 ## 8. HTTP API
 
@@ -213,7 +213,9 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | GET | `/api/closed` | 最近关闭记录（7 天），按关闭时间倒序 |
 | POST | `/api/closed/{id}/reopen` | 从记录新建托管 Session → 201；有 Claude Session ID 时 `--resume`，否则新对话；不存在 404 |
 | DELETE | `/api/closed/{id}` | 彻底删除记录 → 204；不存在 404 |
-| GET | `/api/sessions/{id}/timeline?limit=&before=` | Timeline 视图模型；页面只取 `limit=1` 读取 Composer 元数据（模型/权限/上下文），不渲染；缺失 Transcript 仍 200；不存在 404 |
+| GET | `/api/sessions/{id}/timeline?limit=&before=` | Timeline 视图模型；契约保留，Composer 暂停期间页面不轮询；缺失 Transcript 仍 200；不存在 404 |
+| GET | `/api/sessions/{id}/images?limit=` | **Image Strip** 列表：当前分支人类 prompt 的图片元数据 `{id,mediaType,size,timestamp,message?}`，最新在前，默认 50、最多 200；无 Transcript 返回空列表；不存在 404 |
+| GET | `/api/sessions/{id}/images/{imageID}` | 按 ID 解码并返回图片字节；Content-Type 只允许 PNG/JPEG/GIF/WebP，带 `nosniff` 与 immutable 缓存；未知 Session 或图片 404 |
 | POST | `/api/sessions/{id}/input` | `{"data":"<base64>"}` → 204；写入 Attach PTY；超过 64 KiB 413 |
 | POST | `/api/sessions/{id}/uploads` | multipart `file` → 201 `{path,name,size,mime}`；图片保存到 `<cwd>/.claude-multi-session/uploads/`；仅 PNG/JPEG/GIF/WebP，最大 10 MiB；非法类型 400，超限 413，未知 Session 404 |
 | GET | `/api/roots` | `{"roots":[...]}`：配置中仍然存在的目录，仅供选择，不是沙箱 |
@@ -267,7 +269,7 @@ Timeline 视图模型带 Composer 元数据：`model`、`permissionMode`、`cont
 
 ### Timeline
 
-Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 `items`；终端优先后，页面只用 `limit=1` 读取 Composer 元数据。以下字段仍按此契约维护，供 API 调用者与后续可能的抽屉使用。
+Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 `items`；Composer 暂停期间页面也不读取它的元数据。以下字段仍按此契约维护，供 API 调用者与后续可能的抽屉使用。
 
 `GET /api/sessions/{id}/timeline` 用 Session 的 **Claude Session ID** 定位
 `<projectsDir>/<encoded-cwd>/<claude-session-id>.jsonl`；定位失败时回退搜索每个项目目录（worktree/`/cd` 会移动文件）。返回：
@@ -291,7 +293,7 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 - 上限：单条结果 32 KiB、diff 2000 行、tool input 64 KiB；超限时截断并置 `truncated`。图片只显示占位文字，不内嵌 base64。
 - 分页以行首字节偏移为游标：默认 100、最大 500；不带 `before` 返回最新一页，`before` 为下一页（更旧）的游标。时间戳不参与排序或分页。
 - Transcript 缺失、不可读或 Session 没有 **Claude Session ID** 时返回 200、空 `items`、`unavailable:true` 与 `reason`，不是 500。
-- 实时：最新页仍可合并 hooks 的 `liveItems`，与 **Transcript** 按 `tool_use_id`/prompt 文本去重；页面不再加载 `items`，只每 5 秒读取 `limit=1` 的 Composer 元数据。权限卡片走独立的 `/api/permissions` 与事件帧，不出现在 Timeline 的 `items` 里。
+- 实时：最新页仍可合并 hooks 的 `liveItems`，与 **Transcript** 按 `tool_use_id`/prompt 文本去重；页面不再加载 `items`，Composer 暂停期间也不读取它的元数据。权限卡片走独立的 `/api/permissions` 与事件帧，不出现在 Timeline 的 `items` 里。
 
 `POST /api/sessions/{id}/input` 是 Prompt Box 的输入通道，接受 base64 字节并写入 **Attach PTY**；解码后上限 64 KiB（与 WebSocket 输入帧一致），请求体上限 128 KiB。Session 未连接时返回 409。
 
@@ -321,22 +323,23 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 
 ## 10. 前端
 
-一个页面，普通 JS，无构建。工作区外壳参考 `claude-code-ui`（MIT，Copyright (c) 2026 Cuong Huu Nguyen）的布局与设计 token，按其结构重新实现：顶部会话标签、左侧项目/会话栏、主区全页终端、底部 **Composer**（ADR-0007）。
+一个页面，普通 JS，无构建。工作区外壳参考 `claude-code-ui`（MIT，Copyright (c) 2026 Cuong Huu Nguyen）的布局与设计 token，按其结构重新实现：顶部会话标签、左侧项目/会话栏、主区全页终端与终端上方的只读 **Image Strip**；**Composer** 暂停（ADR-0008）。
 
-- **页面状态**：默认总览是 **Task Board**（未选 **Session** 时显示任务看板，不再有会话观察卡片）；标题栏「会话 / 任务」切换。选中 **Session** 后主区是 `session-view`：聊天头部（项目头像、名字、**Working Directory**、状态、会话菜单）、常驻终端与底部 **Composer dock**（**Key Bar**、权限货架、**Composer**）。**Shell Terminal** 不再占用主区：它在右栏 terminal 页签里以标签切换和 xterm 显示，主区的会话终端只能通过会话标签进入。不再有会话观察卡片与 **Timeline**；选中 Session 后右侧显示 **右栏**。
+- **页面状态**：默认总览是 **Task Board**（未选 **Session** 时显示任务看板，不再有会话观察卡片）；标题栏「会话 / 任务」切换。选中 **Session** 后主区是 `session-view`：聊天头部（项目头像、名字、**Working Directory**、状态、会话菜单）、可折叠 **Image Strip**、常驻终端与底部 dock（**Key Bar**、权限货架）。**Shell Terminal** 不再占用主区：它在右栏 terminal 页签里以标签切换和 xterm 显示，主区的会话终端只能通过会话标签进入；Shell xterm 没有 **Image Strip** 与权限货架。不再有会话观察卡片与 **Timeline**；选中 Session 后右侧显示 **右栏**。
 - **Task Board**：未选 **Session** 时的默认页面。顶部是 Project 切换（含项目设置、创建项目、项目文档）、任务搜索、优先级/负责人筛选与新建任务；下方是七列 **Task Status** 看板和统计条。卡片只显示 **Task Identifier**、标题、优先级、标签、负责人头像、评论数与 **Linked Session** 标记；描述、日期、父任务、阻塞任务与分支在右侧详情抽屉编辑。跨列拖拽立即 PATCH 并带 `version`，409 时提示并刷新；详情里的状态下拉覆盖触屏与键盘。详情含活动时间线、Markdown 评论和「在会话中打开」；项目 README 在「项目文档」里编辑/预览。手机宽度下看板横向滚动，详情抽屉与弹窗全屏。
 - **侧栏**：connected 状态、工作目录分组与搜索框。桌面宽度下标题栏按钮或 `Ctrl+B` 收起/展开整个侧栏，收起状态存本浏览器；手机收进带遮罩的抽屉，按钮打开抽屉。**Session** 按 **Working Directory** 分组，组头带可旋转箭头、项目字母头像、目录名与数量；点击组头折叠/展开，状态存本浏览器。「工作目录」标题旁是一个批量折叠按钮：所有项目都收起时箭头朝右、点击全部展开，否则箭头朝下、点击全部收起；展开会同时清空每组的“只显示最近 3 个”状态。同组内按最后活动时间倒序，默认只显示最近 3 个，其余用「还有 N 个 · 显示更多」展开；搜索时忽略折叠与 3 个上限，显示全部匹配项。行保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。侧栏底部是「最近关闭」折叠区：列出 7 天内的关闭记录，可「恢复」或「新对话」并「删除」。Shell Terminal 不再占用左栏，改列在右栏的 **terminal** 页签。登录后的首个 `/api/sessions` 响应就渲染侧栏与会话标签，不等 5 秒轮询。
 
-- **右栏**：选中 Session 后，会话视图右侧显示 `right-panel`，含 changes / files / graph / terminal 四个页签；可拖动分隔条调整宽度（存 `cms.layout.v1`），标题栏按钮或关闭按钮收起。≤1023px 时右栏改为右侧抽屉，选择会话或终端后自动收起。changes 读取 `/git` 与 `/git/diff`，files 读取 `/files` 与 `/file`，graph 读取 `/git/log`，均为只读。terminal 页签是独立 Shell 的标签栏 + 内嵌 xterm：每个终端一个标签（`Terminal N`、运行/退出状态、关闭按钮），点击切换并重新 Attach `/api/terminals/{id}/ws`，`+ 新建` 在当前 Session 的 cwd（没有则第一个 root）创建终端并直接显示在这个区域。Session 的终端不出现在这里；terminal 页签只列出 `/api/terminals`。没有选中 Session 时，前三个页签提示选择托管会话。
-- **终端**：选中会话即创建并显示 xterm.js，占主区剩余高度；切换会话时 WebSocket 重连并先用 `scrollback` 帧重置屏幕，再写入实时 `output`。**Shell Terminal** 在右栏 terminal 页签使用独立的 xterm adapter 与同一套帧协议，连接 `/api/terminals/{id}/ws`；新建终端默认使用当前 Session 的 cwd（没有则第一个 root），标签切换时重新 Attach 并回放，没有 Composer 或权限货架。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连并显示退出提示，重新选中会话或重启时恢复。手机宽度下底部显示 **Key Bar**（Escape、Tab、Shift+Tab、Enter、方向键、Ctrl-C/D/L/R/U/A/E）。终端获得焦点时，`Ctrl+Shift+C`、`Cmd+C` 与有选区时的 `Ctrl+C` 复制 xterm 选区（无选区的 `Ctrl+C` 仍是中断）；右键选区弹出「复制选中」。标签栏的复制按钮把选中文本写入剪贴板；没有选中时复制当前可见屏幕（排除被裁掉的底部行）。`navigator.clipboard` 不可用（HTTP 非安全上下文）时用 `document.execCommand('copy')` 兜底。**Ctrl+Enter / Cmd+Enter 在 Session 终端里发送 Ctrl+J**（Claude Code TUI 的换行键）：浏览器的 Enter 字节会被 TUI 当成提交，不能直接转发。选中 **Session** 时默认进入 `composer-overlay`：终端网格比可见 pane 多出五行（`--term-clip` 按实测行高计算），底部这几行被 `overflow: hidden` 裁掉，正好藏住 TUI 自己的输入框与状态行，而不会盖住正文；终端尺寸仍按完整网格上报。标签栏的「显示输入区」开关关闭该模式，恢复普通 fit 让 TUI 输入框与原生对话框（AskUserQuestion、权限弹窗）可见，偏好存本浏览器。
-- **Composer**：停靠在终端下方，与输出区分开。格式工具写入 Markdown（粗体/斜体/行内代码/链接/列表）。图片通过选择文件、粘贴或拖入上传到 `<cwd>/.claude-multi-session/uploads/`，composer 显示缩略图；发送时把绝对路径写成 `[图片附件]` 段落。上传目录自带 `.gitignore`（`*`），不会污染项目 git status。多行文本（包括附件段落）用 bracketed paste（`ESC[200~` … `ESC[201~`）一次写入，再发送 Enter，避免逐行提交。权限芯片显示最新 `permissionMode`，点击打开 Ask before edits / Edit automatically / Plan mode / Auto mode 菜单（运行时只列 Shift+Tab 能到达的模式；`dontAsk` 只在新建会话时选择）；选择后向 **Attach PTY** 发送 Shift+Tab，并逐次重读 `/timeline?limit=1` 的 `permissionMode` 校验，最多 6 次，失败时提示到终端切换。模型芯片显示最近一次助手消息的模型，点击向终端发送 `/model` 打开 Claude Code 原生选择器（列表随当前环境变化），并把键盘焦点交给终端直到 Enter/Escape 结束。上下文芯片显示 `contextTokens / contextWindow` 的百分比与一小段环形进度（60%/85% 变色），上限未知时只显示 token；清空后显示 `0 · 0%`。点击仍发送 `/context`。输入 `/` 时弹出斜杠命令补全（内置命令 + 项目/用户 `.claude/commands` + `.claude/skills`），上下键选择、Enter/Tab 填入；命令仍经 `POST /api/sessions/{id}/input` 写入 **Attach PTY**，因此 `/ship`、`/steward` 等 **Interactive Command** 保持 TUI 行为。Enter 发送、Shift+Enter 或 Ctrl+Enter 换行；发送后短暂重读 `/timeline?limit=1` 与 `/git`，更新芯片和底部状态。**Composer** 与 **Key Bar**、权限卡片同处 `composer-dock`；选中 **Session** 且处于 `composer-overlay` 时焦点在 **Composer**，避免按键落进被裁掉的 TUI 输入框。焦点不在终端时按 Escape 会向 **Attach PTY** 发送 ESC，用于中断 TUI 当前任务，而不是退出会话视图；弹层或补全打开时 Escape 仍只关闭它们。↑/↓ 在当前视图的已发送历史里回退/前进（仅在输入为空或正在浏览历史且无选区时），发送后保持焦点。
-- **权限卡片**：权限货架与 **Composer** 同处底部 dock，卡片使用与 Composer 相同的中性边框与背景，不再用强调色包整块。它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后先恢复输入区并聚焦终端，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。
+- **右栏**：选中 Session 后，会话视图右侧显示 `right-panel`，含 changes / files / graph / terminal 四个页签；可拖动分隔条调整宽度（存 `cms.layout.v1`），标题栏按钮或关闭按钮收起。≤1023px 时右栏改为右侧抽屉，选择会话或终端后自动收起。changes 读取 `/git` 与 `/git/diff`，files 读取 `/files` 与 `/file`，graph 读取 `/git/log`，均为只读。terminal 页签是独立 Shell 的标签栏 + 内嵌 xterm：每个终端一个标签（`Terminal N`、运行/退出状态、关闭按钮），点击切换并重新 Attach `/api/terminals/{id}/ws`，`+ 新建` 在当前 Session 的 cwd（没有则第一个 root）创建终端并直接显示在这个区域，没有 **Image Strip** 或权限货架。Session 的终端不出现在这里；terminal 页签只列出 `/api/terminals`。没有选中 Session 时，前三个页签提示选择托管会话。
+- **终端**：选中会话即创建并显示 xterm.js，占主区剩余高度；切换会话时 WebSocket 重连并先用 `scrollback` 帧重置屏幕，再写入实时 `output`。**Shell Terminal** 在右栏 terminal 页签使用独立的 xterm adapter 与同一套帧协议，连接 `/api/terminals/{id}/ws`；新建终端默认使用当前 Session 的 cwd（没有则第一个 root），标签切换时重新 Attach 并回放，没有 **Image Strip** 或权限货架。xterm.js 通过 `web/vendor/` 里的 adapter 封装，暴露 `feed` / `resize` / `input` / `theme` / `search`；搜索用 `@xterm/addon-search 0.15.0`，尺寸用 `@xterm/addon-fit 0.10.0`。终端尺寸仍只由 **Attach PTY** 决定（§18）。Attach 断线后按指数退避重连；收到 `exit` 帧后停止重连并显示退出提示，重新选中会话或重启时恢复。手机宽度下底部显示 **Key Bar**（Escape、Tab、Shift+Tab、Enter、方向键、Ctrl-C/D/L/R/U/A/E）。终端获得焦点时，`Ctrl+Shift+C`、`Cmd+C` 与有选区时的 `Ctrl+C` 复制 xterm 选区（无选区的 `Ctrl+C` 仍是中断）；右键选区弹出「复制选中」。标签栏的复制按钮把选中文本写入剪贴板；没有选中时复制当前可见屏幕。`navigator.clipboard` 不可用（HTTP 非安全上下文）时用 `document.execCommand('copy')` 兜底。**Ctrl+Enter / Cmd+Enter 在 Session 终端里发送 Ctrl+J**（Claude Code TUI 的换行键）：浏览器的 Enter 字节会被 TUI 当成提交，不能直接转发。Composer 暂停后终端按完整网格 fit，TUI 自己的输入框、原生选择器与权限弹窗可见并获得焦点；`composer-overlay` 与「显示输入区」代码保留但默认关闭。
+- **Image Strip**：终端上方的一条只读缩略图，只在当前 Session 有图时出现。`refreshSessionImages` 每 5 秒读取 `GET /api/sessions/{id}/images`，`UserPromptSubmit` hook 触发一次即时刷新；列表按时间从旧到新横向排列，最新一张在右端，缩略图 `loading="lazy"` 按需加载原图。点击缩略图打开原图查看器，支持 ←/→ 切换、Escape 或点背景关闭，关闭后焦点回到终端。图片条可折叠，状态存 `localStorage`；没有图片时不占空间。图片只来自 **Transcript** 中人类 prompt 的 image 块，tool_result、sidechain、meta 与不可达分支不展示。
+- **Composer（暂停）**：表单默认不渲染（`COMPOSER_ENABLED=false`），焦点落在 TUI 自己的输入框；**Key Bar** 与权限货架仍在底部 dock。格式工具、权限/模型/上下文芯片、斜杠命令补全与图片上传随 Composer 一起暂停，代码与 `/uploads` 接口保留（ADR-0008）。
+- **权限卡片**：权限货架在终端下方的底部 dock，卡片使用中性边框与背景，不再用强调色包整块。它来自 `/api/events` 的实时帧，选中会话时还会用 `GET /api/permissions?session=` 恢复挂起卡片，因此刷新或断线重连不丢。卡片显示 `toolName`、安全格式化（`textContent`）的 `toolInput`、可折叠的 `permissionSuggestions` 与 `permissionMode`，动作只有「允许一次」「拒绝」「去终端处理」。解决后卡片移除并显示 4 秒结果提示；提示期间货架保持可见，即使最后一张卡片已消失。选择「去终端处理」后聚焦终端，让原生权限弹窗可见。同一会话有多张卡片时逐张处理，全部结束后才离开 `needs_you`。手机宽度下动作按钮换行、货架限高滚动。
 - **状态提示**：**Activity** 驱动侧栏徽标与 `document.title`（有 `needs_you` 时显示数量，当前会话 `done` 时显示完成）。权限货架在 workspace 未信任时提示“权限卡片与 hooks 实时事件暂不可用，请打开终端接受信任并处理权限弹窗”。
-- **实时事件**：登录后建立全局 `/api/events` 连接；`permission` 帧插入权限卡片并把 **Activity** 置为 `needs_you`，`permission_resolved` 帧移除卡片并更新 **Activity**。`hook` 帧更新 **Activity** 与权限模式；Timeline 不再渲染，因此不再维护 live 项。5 秒轮询读取会话列表、`/timeline?limit=1` 与 `/git`，保持侧栏状态、Composer 元数据与右栏 changes 最新；files 与 graph 在页签打开或刷新时按需读取。
+- **实时事件**：登录后建立全局 `/api/events` 连接；`permission` 帧插入权限卡片并把 **Activity** 置为 `needs_you`，`permission_resolved` 帧移除卡片并更新 **Activity**。`hook` 帧更新 **Activity** 与权限模式；Timeline 不再渲染，因此不再维护 live 项。5 秒轮询读取会话列表、`/images` 与 `/git`，保持侧栏状态、**Image Strip** 与右栏 changes 最新；`UserPromptSubmit` hook 另外触发一次图片列表刷新；files 与 graph 在页签打开或刷新时按需读取。
 - 新建会话：标题栏 `+` 或空状态按钮打开弹窗。弹窗包含会话名、工作目录浏览器、权限模式与模型。目录浏览器参考 `claude-code-ui` 的 `OpenProjectDialog`：路径输入的最后一段过滤当前目录的子目录，点击目录进入下一层；输入完整路径并精确匹配某一项时直接选中它；roots 与已用 cwd 作为快捷入口。权限模式为 `manual` / `acceptEdits` / `plan` / `auto` / `dontAsk`，模型为 Default / fable / opus / sonnet / haiku / 自定义。创建时把 `permissionMode` 与 `model` 传给后端，写成 `--permission-mode` / `--model` 并存入 metadata，重启沿用；创建成功后选中新会话。
 - **标题栏**：左侧「会话 / 任务」切换；会话视图显示会话标签（每页一个托管会话）与 `+`，任务视图隐藏标签与 `+`。右侧「右栏开关」「新建终端」与主题切换（设置入口在侧栏）。聊天头部显示当前会话的项目头像、名字、**Working Directory**、状态与会话菜单。连接状态在侧栏顶部。
 - **设置**：侧栏底部 Settings 打开一个弹层，包含外观（主题、终端字体族、字号 12–28、光标闪烁）、claude 版本与“更新 claude”按钮及其输出。版本号只在设置弹层显示，侧栏底部不再重复。外观设置存在浏览器 `localStorage`，只改变本浏览器的绘制，不改变 **Terminal Size**。
-- 手机：侧栏与右栏都为抽屉；终端占满剩余宽度，**Composer** 固定在底部并避开安全区，不被软键盘顶出屏幕；终端底部 **Key Bar** 可发送常用按键。
+- 手机：侧栏与右栏都为抽屉；终端占满剩余宽度，TUI 自己的输入框固定在终端底部并避开安全区；终端底部 **Key Bar** 可发送常用按键。**Image Strip** 在有图时出现在终端上方，可折叠以腾出高度。
 - **Replay** 与重连：页面不依赖 Timeline；选中会话时创建 xterm.js。收到 `scrollback` 时重置并写入，收到 `output` 时缓冲写入。终端连接断开后以指数退避重连（1、2、4……上限 30 秒），成功后走回放路径；回到空状态时主动断开。
 
 第三方资产固定在 `web/vendor/`：`@xterm/xterm 5.5.0`、`@xterm/addon-fit 0.10.0`、`@xterm/addon-search 0.15.0`、`marked 12.0.2`、`DOMPurify 3.1.6`，每个目录带 `VERSION`。全部内嵌在二进制里，不增加 Node 构建步骤。
@@ -410,7 +413,7 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 - 是否允许任意绝对 **Working Directory**，还是仅限配置的 roots；目前两者都允许，roots 仅作选择器默认值。
 - 环形缓冲区大小：每个 **Session** 1 MiB；会话很多时再评估。
 - Timeline 的显示上限（结果 32 KiB、diff 2000 行、input 64 KiB）仍适用于 API 调用者；页面只读取元数据，不再关心渲染上限。
-- Composer 元数据每 5 秒重读 `limit=1`；hooks 事件即时更新 **Activity** 与权限模式，不依赖 Transcript 轮询。
+- **Image Strip** 每 5 秒重读 `/images`，`UserPromptSubmit` hook 另外触发一次；hooks 事件即时更新 **Activity** 与权限模式，不依赖 Transcript 轮询。
 - 回滚后的分支、compact 边界与并行工具结果目前按父链 + `tool_use_id` 补全；真实数据里出现新形态时再调整。
 - “需要你”由 **Activity** 的 `needs_you` 驱动，PermissionRequest 在卡片挂起时设置它；非零退出码保留为 fallback。
 - 权限等待目前总是 fail-open（超时/不可达回落原生弹窗）。per-session 严格模式（无网页确认就拒绝）尚未实现，留给后续 ticket；本期也不做“允许并记住规则”。
@@ -421,6 +424,6 @@ Timeline 视图模型仍是 `/timeline` 的后端契约，但页面不再渲染 
 
 浏览器页面分三层：
 
-- **Terminal Size** 是 tmux 与 pane 的网格大小，只由 **Attach PTY** 的尺寸决定。终端是会话的常驻主视图，容器尺寸变化（Composer 增高、权限卡片出现、侧栏收起）后重新 fit。
+- **Terminal Size** 是 tmux 与 pane 的网格大小，只由 **Attach PTY** 的尺寸决定。终端是会话的常驻主视图，容器尺寸变化（**Image Strip** 出现/收起、权限卡片出现、侧栏收起）后重新 fit。
 - 浏览器的字体大小与深/浅主题只改变 xterm.js 怎样绘制与换行，不改变 **Terminal Size**，所以手机上放大字号不会让其他 **Attach** 看到的网格跟着变化。
-- 这两项设置存在浏览器 `localStorage`，按设备保留：手机用的字号不必传回桌面。Composer 与终端主题跟随同一设置，但不影响终端网格。
+- 这两项设置存在浏览器 `localStorage`，按设备保留：手机用的字号不必传回桌面。终端主题跟随同一设置，但不影响终端网格。
