@@ -230,7 +230,7 @@
   let commandMatches = [];
   let commandIndex = 0;
   // composerMeta mirrors the newest values the transcript reported.
-  let composerMeta = { model: '', permissionMode: '', contextTokens: 0 };
+  let composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
 
   // layout sizes are browser-local, like the appearance settings.
   const layoutKey = 'cms.layout.v1';
@@ -1412,6 +1412,10 @@ hooksHintEl.classList.add('hidden');
   });
 
   document.addEventListener('click', (ev) => {
+    if (chipMenu && !ev.target.closest('.chip-menu') &&
+        !ev.target.closest('#chip-mode') && !ev.target.closest('#chip-model')) {
+      closeChipMenu();
+    }
     if (!commandPop.classList.contains('hidden') && !ev.target.closest('#prompt-form')) {
       hideCommandPopup();
     }
@@ -1439,6 +1443,10 @@ hooksHintEl.classList.add('hidden');
       }
     }
     if (ev.key !== 'Escape') return;
+    if (chipMenu) {
+      closeChipMenu();
+      return;
+    }
     if (!newModal.classList.contains('hidden')) {
       closeNewModal();
       return;
@@ -2376,7 +2384,7 @@ hooksHintEl.classList.add('hidden');
     commandsList = [];
     commandMatches = [];
     commandIndex = 0;
-    composerMeta = { model: '', permissionMode: '', contextTokens: 0 };
+    composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
     hideCommandPopup();
     if (changesFilesEl) renderChanges();
     if (fileTreeEl) renderFiles();
@@ -3017,7 +3025,9 @@ hooksHintEl.classList.add('hidden');
   function modeLabel(mode) {
     const m = String(mode || '').toLowerCase();
     if (m === 'plan') return 'Plan';
-    if (m === 'auto' || m === 'acceptedits') return 'Auto';
+    if (m === 'acceptedits') return 'Auto';
+    if (m === 'auto') return 'Auto·分类';
+    if (m === 'dontask') return 'Dont ask';
     if (m.indexOf('bypass') >= 0) return 'Bypass';
     return 'Ask';
   }
@@ -3040,33 +3050,194 @@ hooksHintEl.classList.add('hidden');
       composerMeta = {
         model: tl.model || '',
         permissionMode: tl.permissionMode || '',
-        contextTokens: tl.contextTokens || 0
+        contextTokens: tl.contextTokens || 0,
+        contextWindow: tl.contextWindow || 0
       };
     }
     if (chipModeLabel) {
       chipModeLabel.textContent = modeLabel(composerMeta.permissionMode);
       if (chipMode) {
         chipMode.title = '当前权限模式：' + modeLabel(composerMeta.permissionMode) +
-          '。点击和终端里的 Shift+Tab 一样切换';
+          '。点击选择目标模式（通过 Shift+Tab 切换）';
       }
     }
     if (chipModelLabel) {
       chipModelLabel.textContent = modelLabel(composerMeta.model);
       if (chipModel) {
         chipModel.title = composerMeta.model
-          ? '当前模型：' + composerMeta.model + '。点击在终端打开模型选择器'
-          : '在终端中打开模型选择器';
+          ? '当前模型：' + composerMeta.model + '。点击选择模型'
+          : '点击选择模型';
       }
     }
-    if (ctxMeter) {
-      if (composerMeta.contextTokens) {
-        ctxMeter.textContent = formatTokens(composerMeta.contextTokens);
-        ctxMeter.title = '最近一次请求的上下文 token：' +
-          composerMeta.contextTokens.toLocaleString() + '。点击在终端打开 /context';
-      } else {
-        ctxMeter.textContent = '—';
-        ctxMeter.title = '还没有上下文用量。点击在终端打开 /context';
+    renderCtxMeter();
+  }
+
+  // renderCtxMeter shows the last prompt size against the model's context
+  // window. 0 window (an unknown third-party model) falls back to tokens only.
+  function renderCtxMeter() {
+    if (!ctxMeter) return;
+    ctxMeter.textContent = '';
+    const tokens = composerMeta.contextTokens || 0;
+    const windowSize = composerMeta.contextWindow || 0;
+    if (!tokens) {
+      ctxMeter.textContent = '—';
+      ctxMeter.title = '还没有上下文用量。点击在终端打开 /context';
+      return;
+    }
+    if (!windowSize) {
+      ctxMeter.appendChild(make('span', 'ctx-text', formatTokens(tokens)));
+      ctxMeter.title = '最近一次请求的上下文 token：' + tokens.toLocaleString() +
+        '（模型上限未知）。点击在终端打开 /context';
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, Math.round(tokens * 100 / windowSize)));
+    const ring = make('span', 'ctx-ring ' + (pct >= 85 ? 'danger' : pct >= 60 ? 'warn' : 'ok'));
+    ring.style.setProperty('--pct', pct + '%');
+    ctxMeter.appendChild(ring);
+    ctxMeter.appendChild(make('span', 'ctx-text', formatTokens(tokens) + ' · ' + pct + '%'));
+    ctxMeter.title = '上下文：' + tokens.toLocaleString() + ' / ' + windowSize.toLocaleString() +
+      '（' + pct + '%）。点击在终端打开 /context';
+  }
+
+  // ---------- composer selectors ----------
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let chipMenu = null;
+
+  function closeChipMenu() {
+    if (chipMenu) {
+      chipMenu.remove();
+      chipMenu = null;
+    }
+  }
+
+  function openChipMenu(anchor, items) {
+    closeChipMenu();
+    const pop = make('div', 'menu-pop chip-menu');
+    pop.setAttribute('role', 'menu');
+    for (const item of items) {
+      const row = make('button', 'menu-item' + (item.active ? ' active' : ''));
+      row.type = 'button';
+      row.setAttribute('role', 'menuitem');
+      row.appendChild(make('span', 'menu-item-label', item.label));
+      if (item.active) row.appendChild(make('span', 'menu-check', '✓'));
+      row.addEventListener('click', () => {
+        closeChipMenu();
+        item.run();
+      });
+      pop.appendChild(row);
+    }
+    document.body.appendChild(pop);
+    const rect = anchor.getBoundingClientRect();
+    pop.style.position = 'fixed';
+    pop.style.left = Math.max(6, Math.min(rect.left, window.innerWidth - 220)) + 'px';
+    pop.style.bottom = Math.max(6, window.innerHeight - rect.top + 6) + 'px';
+    pop.style.top = 'auto';
+    pop.style.right = 'auto';
+    chipMenu = pop;
+  }
+
+  // currentModeKey normalizes the transcript's mode names for menu checks.
+  function currentModeKey() {
+    const m = String(composerMeta.permissionMode || '').toLowerCase();
+    if (m === 'plan') return 'plan';
+    if (m === 'auto') return 'auto';
+    if (m === 'acceptedits') return 'acceptEdits';
+    if (m === 'dontask') return 'dontAsk';
+    if (m === 'bypasspermissions') return 'bypassPermissions';
+    return 'manual';
+  }
+
+  function openModeMenu() {
+    const current = currentModeKey();
+    openChipMenu(chipMode, [
+      { label: 'Ask（每步确认）', active: current === 'manual', run: () => setPermissionMode('manual') },
+      { label: 'Auto（自动接受编辑）', active: current === 'acceptEdits', run: () => setPermissionMode('acceptEdits') },
+      { label: 'Plan（只规划，不改文件）', active: current === 'plan', run: () => setPermissionMode('plan') },
+      { label: 'Auto（分类器）', active: current === 'auto', run: () => setPermissionMode('auto') }
+    ]);
+  }
+
+  function openModelMenu() {
+    const current = composerMeta.model || '';
+    const items = [
+      { label: 'Default（claude 默认）', value: '' },
+      { label: 'Fable', value: 'fable' },
+      { label: 'Opus', value: 'opus' },
+      { label: 'Sonnet', value: 'sonnet' },
+      { label: 'Haiku', value: 'haiku' }
+    ];
+    const rows = items.map((item) => ({
+      label: item.label,
+      active: current === item.value || (item.value === '' && !current),
+      run: () => setModel(item.value)
+    }));
+    rows.push({
+      label: '自定义…',
+      active: false,
+      run: () => {
+        const value = window.prompt('模型别名或完整名称（留空取消）', current);
+        if (value === null) return;
+        const trimmed = value.trim();
+        if (trimmed && trimmed !== current) setModel(trimmed);
       }
+    });
+    openChipMenu(chipModel, rows);
+  }
+
+  // refreshComposerFromServer reads the newest transcript values without
+  // disturbing the paginated Timeline view.
+  async function refreshComposerFromServer(id) {
+    try {
+      const tl = await api('/api/sessions/' + encodeURIComponent(id) + '/timeline?limit=1');
+      if (currentId !== id) return null;
+      updateComposerMeta(tl);
+      return tl;
+    } catch (err) {
+      if (err.status === 401) handleAuthError(err);
+      return null;
+    }
+  }
+
+  // setPermissionMode cycles with Shift+Tab until the transcript reports the
+  // target. The TUI owns the cycle order, so the page verifies each step
+  // instead of assuming a mode is one or two presses away.
+  async function setPermissionMode(target) {
+    const id = currentId;
+    if (!id) return;
+    chipMode.disabled = true;
+    clearPermissionNote();
+    try {
+      let tl = await refreshComposerFromServer(id);
+      let current = tl && tl.permissionMode ? tl.permissionMode : composerMeta.permissionMode;
+      for (let i = 0; i < 6 && current !== target; i++) {
+        if (!(await sendRaw('\x1b[Z'))) return;
+        await sleep(320);
+        tl = await refreshComposerFromServer(id);
+        if (!tl || currentId !== id) return;
+        current = tl.permissionMode || '';
+      }
+      if (current !== target) {
+        setPermissionNote('没能在终端里切到「' + modeLabel(target) +
+          '」；请在终端中用 Shift+Tab 切换。', true);
+      }
+    } finally {
+      chipMode.disabled = false;
+    }
+  }
+
+  // setModel asks the TUI to switch models with its documented
+  // `/model <name>` form, then re-reads the transcript.
+  async function setModel(target) {
+    const id = currentId;
+    if (!id) return;
+    chipModel.disabled = true;
+    try {
+      if (!(await sendRaw('/model ' + (target || 'default') + '\r'))) return;
+      await sleep(900);
+      await refreshComposerFromServer(id);
+    } finally {
+      chipModel.disabled = false;
     }
   }
 
@@ -3379,15 +3550,17 @@ hooksHintEl.classList.add('hidden');
   }
 
   if (chipMode) {
-    chipMode.addEventListener('click', async () => {
+    chipMode.addEventListener('click', (ev) => {
+      ev.stopPropagation();
       if (!currentId) return;
-      const ok = await sendRaw('\x1b[Z');
-      if (ok) setTimeout(() => { if (currentId && !timelineOlderLoaded) loadTimeline(false); }, 900);
+      openModeMenu();
     });
   }
   if (chipModel) {
-    chipModel.addEventListener('click', () => {
-      if (currentId) sendRaw('/model\r');
+    chipModel.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!currentId) return;
+      openModelMenu();
     });
   }
   if (ctxMeter) {

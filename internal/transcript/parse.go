@@ -38,6 +38,12 @@ type envelope struct {
 
 	Content json.RawMessage `json:"content"`
 	Level   string          `json:"level"`
+	// Params is only on api-request events. Its model and betas reveal the
+	// context window claude is running with (the context-1m beta).
+	Params *struct {
+		Model string   `json:"model"`
+		Betas []string `json:"betas"`
+	} `json:"params"`
 	// PermissionMode is the TUI's permission mode when the event was written
 	// (for example "default", "auto", "acceptEdits" or "plan").
 	PermissionMode string `json:"permissionMode"`
@@ -128,6 +134,28 @@ type fileMeta struct {
 	model          string
 	permissionMode string
 	contextTokens  int
+	contextWindow  int
+}
+
+// contextWindowFor maps the request's model and beta flags to the context
+// window in tokens. The context-1m beta is authoritative; otherwise only
+// recognizable Claude models get a value. An unknown third-party model returns
+// 0 and the page shows tokens without a percentage rather than inventing a
+// limit.
+func contextWindowFor(model string, betas []string) int {
+	for _, beta := range betas {
+		if strings.Contains(beta, "context-1m") {
+			return 1_000_000
+		}
+	}
+	m := strings.ToLower(model)
+	if strings.Contains(m, "[1m]") || strings.Contains(m, "-1m") {
+		return 1_000_000
+	}
+	if strings.HasPrefix(m, "claude") {
+		return 200_000
+	}
+	return 0
 }
 
 // readEvents parses every valid line, preserving byte offsets. Invalid JSON,
@@ -162,6 +190,11 @@ func readEvents(r io.Reader) ([]parsedEvent, fileMeta) {
 			}
 			if env.Type == "worktree-state" && env.WorktreeSession != nil && env.WorktreeSession.WorktreePath != "" {
 				meta.cwd = env.WorktreeSession.WorktreePath
+			}
+			if env.Type == "api-request" && env.Params != nil {
+				if w := contextWindowFor(env.Params.Model, env.Params.Betas); w > 0 {
+					meta.contextWindow = w
+				}
 			}
 			if env.UUID != "" || env.Type == "user" || env.Type == "assistant" || env.Type == "system" {
 				ev := parseEvent(offset, env)
