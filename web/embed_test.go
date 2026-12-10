@@ -37,8 +37,8 @@ func TestAssetsAreLocalAndEmbedded(t *testing.T) {
 }
 
 // TestPageWiresTerminalRegions keeps the page's contract with app.js: the
-// empty state, full-page terminal, permission shelf and composer are the
-// regions the script drives.
+// empty state, full-page terminal, right panel (Files/Git/Terminal),
+// permission shelf and composer are the regions the script drives.
 func TestPageWiresTerminalRegions(t *testing.T) {
 	page, err := fs.ReadFile(FS, "index.html")
 	if err != nil {
@@ -48,7 +48,12 @@ func TestPageWiresTerminalRegions(t *testing.T) {
 		`id="empty-state"`,
 		`id="terminal-pane"`,
 		`id="terminal"`,
-		`id="terminal-list"`,
+		`id="right-panel"`,
+		`id="rp-changes"`,
+		`id="rp-files"`,
+		`id="rp-graph"`,
+		`id="rp-terminal"`,
+		`id="rp-terminal-list"`,
 		`id="btn-new-terminal"`,
 		`id="prompt-input"`,
 		`id="permission-shelf"`,

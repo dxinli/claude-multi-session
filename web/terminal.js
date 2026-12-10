@@ -57,6 +57,20 @@
       if (options.onData) options.onData(data);
     });
 
+    // Copy the terminal's own selection instead of sending ^C to the PTY.
+    // Ctrl+C without a selection stays the shell/TUI interrupt; Ctrl+Shift+C
+    // and Cmd+C are always copy, like a native terminal.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== 'keydown' || ev.altKey) return true;
+      const mod = ev.ctrlKey || ev.metaKey;
+      const key = (ev.key || '').toLowerCase();
+      if (mod && key === 'c' && (ev.shiftKey || ev.metaKey || term.hasSelection())) {
+        if (term.hasSelection() && options.onCopy) options.onCopy(term.getSelection());
+        return false;
+      }
+      return true;
+    });
+
     let observer = null;
     if ('ResizeObserver' in window) {
       observer = new ResizeObserver(() => {
@@ -101,8 +115,13 @@
         if (direction < 0) searchAddon.findPrevious(query, { incremental: true });
         else searchAddon.findNext(query, { incremental: true });
       },
-      // Text the user selected, for the copy button.
+      // Text the user selected, for the copy button and the context menu.
       selectionText() { return term.getSelection(); },
+      hasSelection() { return term.hasSelection(); },
+      clearSelection() { term.clearSelection(); },
+      mouseTracking() {
+        return !!(term.modes && term.modes.mouseTrackingMode && term.modes.mouseTrackingMode !== 'none');
+      },
       // What is on screen right now, including wrapped rows. skipBottom leaves
       // out rows the page keeps clipped below the visible pane. Used when
       // nothing is selected, which is the common case for TUIs with mouse
