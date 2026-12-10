@@ -15,7 +15,8 @@
   const workspaceEl = document.querySelector('.workspace');
   const scrim = el('scrim');
   const btnCloseSidebar = el('btn-close-sidebar');
-  const btnOverviewNew = el('btn-overview-new');
+  const btnEmptyNew = el('btn-empty-new');
+  const emptyStateEl = el('empty-state');
   const newCwdList = el('new-cwd-list');
   const newModal = el('new-modal');
   const newModalBackdrop = el('new-modal-backdrop');
@@ -37,12 +38,10 @@
   const connEl = el('conn');
   const versionSideEl = el('claude-version-side');
 
-  const btnBack = el('btn-back');
   const btnMenu = el('btn-menu');
   const titleEl = el('title');
   const subtitleEl = el('subtitle');
   const badgeEl = el('badge');
-  const btnTerminal = el('btn-terminal');
   const btnSessionMenu = el('btn-session-menu');
   const sessionMenu = el('session-menu');
   const sessionRename = el('session-rename');
@@ -53,25 +52,6 @@
   const settingsUpdateBtn = el('settings-update');
   const settingsUpdateStatus = el('settings-update-status');
   const settingsUpdateOutput = el('settings-update-output');
-
-  const rpSplitter = el('rp-splitter');
-  const dockSplitter = el('dock-splitter');
-  const rpChangesCount = el('rp-changes-count');
-  const rpChangesStat = el('rp-changes-stat');
-  const rpRefresh = el('rp-refresh');
-  const changesFilter = el('changes-filter');
-  const changesFilesEl = el('changes-files');
-  const diffHeadEl = el('diff-head');
-  const diffCodeEl = el('diff-code');
-  const rpFilesRefresh = el('rp-files-refresh');
-  const filesFilter = el('files-filter');
-  const fileTreeEl = el('file-tree');
-  const editorTabEl = el('editor-tab');
-  const editorCrumbEl = el('editor-crumb');
-  const editorCodeEl = el('editor-code');
-  const rpGraphRefresh = el('rp-graph-refresh');
-  const graphStatEl = el('graph-stat');
-  const graphBodyEl = el('graph-body');
 
   const chipMode = el('chip-mode');
   const chipModeLabel = el('chip-mode-label');
@@ -89,30 +69,19 @@
   const fontSizeEl = el('font-size');
   const cursorBlinkEl = el('cursor-blink');
 
-  const overviewEl = el('overview');
-  const overviewCountEl = el('overview-count');
-  const overviewNeeds = el('overview-needs');
-  const overviewRunning = el('overview-running');
-  const overviewRecent = el('overview-recent');
-  const overviewNeedsCount = el('overview-needs-count');
-  const overviewRunningCount = el('overview-running-count');
-  const overviewRecentCount = el('overview-recent-count');
-  const overviewClosed = el('overview-closed');
-  const overviewClosedCount = el('overview-closed-count');
-
   const stageEl = el('stage');
   const sessionTabs = el('session-tabs');
   const btnTabNew = el('btn-tab-new');
   const btnTheme = el('btn-theme');
-  const btnPanel = el('btn-panel');
-  const btnPanelClose = el('btn-panel-close');
-  const rightPanel = el('right-panel');
   const sessionSearch = el('session-search');
-  const btnFocus = el('btn-focus');
-  const focusCount = el('focus-count');
   const btnSideSettings = el('btn-side-settings');
   const btnExpandAll = el('btn-expand-all');
   const btnCollapseAll = el('btn-collapse-all');
+  const closedSection = el('closed-section');
+  const closedToggle = el('closed-toggle');
+  const closedCount = el('closed-count');
+  const closedList = el('closed-list');
+  const closedChevron = el('closed-chevron');
   const chatAvatar = el('chat-avatar');
 
   const sessionView = el('session-view');
@@ -120,10 +89,6 @@
   const permissionShelf = el('permission-shelf');
   const permissionCardsEl = el('permission-cards');
   const permissionNoteEl = el('permission-note');
-  const timelineEl = el('timeline');
-  const timelineItemsEl = el('timeline-items');
-  const timelineMoreEl = el('timeline-more');
-  const timelineStatusEl = el('timeline-status');
 
   const promptForm = el('prompt-form');
   const promptInput = el('prompt-input');
@@ -132,7 +97,6 @@
 
   const terminalPane = el('terminal-pane');
   const termEl = el('terminal');
-  const btnTerminalClose = el('btn-terminal-close');
   const termSearch = el('term-search');
   const termSearchPrev = el('term-search-prev');
   const termSearchNext = el('term-search-next');
@@ -171,7 +135,6 @@
   let claudePath = '';
 
   let termAdapter = null;
-  let terminalOpen = false;
   let pendingBytes = [];
   let pendingBytesSize = 0;
 
@@ -181,51 +144,19 @@
   let eventsReconnectTimer = null;
   let eventsReconnectAttempt = 0;
 
-  let timelineItems = [];
-  let timelineBefore = 0;
-  let timelineHasMore = false;
-  let timelineOlderLoaded = false;
-  let timelineUnavailable = false;
-  let timelineReason = '';
-  let timelineError = '';
-  let timelineLoading = false;
-  let timelineSeq = 0;
-  let timelinePending = false;
-
-  // ---------- workspace panel state ----------
-
-  // workspaceSeq invalidates in-flight panel responses when the selection
-  // changes. The Git, files and graph loads share it.
-  let workspaceSeq = 0;
+  // Git is only read for the composer footer (branch and diffstat); the
+  // changes/files/graph panels are gone.
   let gitStatus = null;
   let gitStatusSeq = 0;
-  let filesList = [];
-  let filesTruncated = false;
-  let filesAvailable = true;
-  let filesReason = '';
-  let filesLoadedFor = null;
-  let gitLog = null;
-  let gitLogLimit = 200;
-  let gitLogLoading = false;
-  let gitSelectedPath = '';
-  let gitSelectedDiff = null;
-  let diffLoading = false;
-  let changesQuery = '';
-  let filesQuery = '';
-  let openDirs = new Set();
-  let openDirsFor = null;
-  let editorPath = '';
-  let editorFile = null;
-  let editorLoading = false;
+
+  // Slash-command completion state.
+  let commandsSeq = 0;
   let commandsList = [];
   let commandMatches = [];
   let commandIndex = 0;
   // composerMeta mirrors the newest values the transcript reported.
   let composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
 
-  // layout sizes are browser-local, like the appearance settings.
-  const layoutKey = 'cms.layout.v1';
-  let layout = loadLayout();
   // Sidebar UI state is browser-local: whether the whole panel is collapsed,
   // which project groups are collapsed, and which show every session instead
   // of the newest three.
@@ -235,15 +166,7 @@
   let sidebarHidden = loadStoredBool(sidebarHiddenKey);
   let collapsedGroups = loadStoredSet(collapsedGroupsKey);
   let expandedGroups = loadStoredSet(expandedGroupsKey);
-  // liveItems are hook-derived entries (a tool call in flight, a submitted
-  // prompt) rendered on top of the Transcript. The API also returns its own
-  // liveItems snapshot; the two are merged and deduped by tool_use_id/text.
-  let liveItems = [];
-  let liveSeq = 0;
-  // Details state survives the 5-second Timeline refresh. Without it, an
-  // expanded Tool Card would snap shut while the user is reading it.
-  let toolOpenState = new Map();
-  let thinkingOpenState = new Map();
+  let closedOpen = false;
 
   // Permission cards waiting for this page's decision. The server is the
   // source of truth; this list mirrors it so a reconnect or a 5-second refresh
@@ -323,18 +246,6 @@
     if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
     if (seconds < 86400) return Math.floor(seconds / 3600) + ' 小时前';
     return Math.floor(seconds / 86400) + ' 天前';
-  }
-
-  function formatTimestamp(iso) {
-    const t = Date.parse(iso);
-    if (!t) return '';
-    const d = new Date(t);
-    const now = new Date();
-    const sameDay = d.toDateString() === now.toDateString();
-    return sameDay
-      ? String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
-      : (d.getMonth() + 1) + '月' + d.getDate() + '日 ' +
-        String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   }
 
   function metaLabel(s) {
@@ -462,7 +373,7 @@
       sessions = list || [];
       closed = closedList || [];
       updateCwdOptions();
-      showOverview();
+      showEmptyState();
       loadClaudeInfo();
       startPolling();
     } catch (err) {
@@ -602,7 +513,7 @@
       !q || e.name.toLowerCase().includes(q) || (e.cwd || '').toLowerCase().includes(q));
     if (!entries.length) {
       const empty = make('p', 'sidebar-empty',
-        sessions.length ? '没有匹配的会话。' : '还没有会话。点击「新建会话」。');
+        sessions.length ? '没有匹配的会话。' : '还没有会话。点击标题栏 + 新建会话。');
       sessionGroups.appendChild(empty);
     } else {
       for (const [cwd, list] of groupSessions(entries)) {
@@ -685,18 +596,6 @@
       });
       sessionTabs.appendChild(tab);
     }
-    const needs = sessions.filter((s) => s.activity === 'needs_you').length;
-    if (focusCount) {
-      focusCount.textContent = String(needs);
-      focusCount.classList.toggle('hidden', needs === 0);
-    }
-    if (btnFocus) btnFocus.classList.toggle('active', !currentId);
-  }
-
-  function applyPanelVisibility() {
-    if (!stageEl) return;
-    stageEl.classList.toggle('panel-hidden', !panelVisible);
-    if (btnPanel) btnPanel.setAttribute('aria-pressed', panelVisible ? 'true' : 'false');
   }
 
   function renderSessionRow(s) {
@@ -735,68 +634,6 @@
     return b;
   }
 
-  function needsAttention(s) {
-    // hooks make "需要你" real (approval in #25); a crashed exit stays a
-    // fallback for Sessions whose hooks never reported.
-    if (s.activity === 'needs_you') return true;
-    return s.state === 'exited' && s.exitCode !== undefined && s.exitCode !== null && s.exitCode !== 0;
-  }
-
-  function isRunning(s) {
-    return s.state === 'running' || s.state === 'attached';
-  }
-
-  function renderOverview() {
-    const needs = sessions.filter(needsAttention);
-    const running = sessions.filter((s) => isRunning(s) && !needsAttention(s));
-    const recent = sessions.filter((s) => !needsAttention(s) && !isRunning(s));
-    fillOverviewGroup(overviewNeeds, overviewNeedsCount, needs, '没有需要你处理的会话');
-    fillOverviewGroup(overviewRunning, overviewRunningCount, running, '没有运行中的会话');
-    fillOverviewGroup(overviewRecent, overviewRecentCount, recent, '还没有结束的会话');
-    renderOverviewClosed();
-    const total = sessions.length + closed.length;
-    const parts = [];
-    if (sessions.length) parts.push(sessions.length + ' 个会话');
-    if (closed.length) parts.push(closed.length + ' 个最近关闭');
-    overviewCountEl.textContent = total ? parts.join(' · ') : '还没有会话';
-    updateDocumentTitle();
-  }
-
-  // renderOverviewClosed draws the 7-day "recently closed" records. Reopen
-  // resumes the conversation when its Claude Session ID is known; otherwise it
-  // starts a fresh one. Delete forgets the record permanently.
-  function renderOverviewClosed() {
-    overviewClosed.textContent = '';
-    overviewClosedCount.textContent = String(closed.length);
-    if (!closed.length) {
-      overviewClosed.appendChild(make('p', 'group-empty', '没有最近关闭的会话'));
-      return;
-    }
-    for (const c of closed) overviewClosed.appendChild(renderClosedCard(c));
-  }
-
-  function renderClosedCard(c) {
-    const card = make('article', 'overview-card closed-card');
-    const top = make('div', 'card-top');
-    top.appendChild(make('span', 'dot exited'));
-    top.appendChild(make('h3', 'card-name', c.name || c.cwd || '已关闭会话'));
-    top.appendChild(make('span', 'card-state exited', '已关闭'));
-    card.appendChild(top);
-    card.appendChild(make('p', 'card-cwd', c.cwd || '未知目录'));
-    card.appendChild(make('p', 'card-meta',
-      '关闭于 ' + (relativeTime(c.closedAt) || '刚刚') +
-      (c.claudeSessionId ? ' · 可恢复对话' : ' · 只能新对话')));
-    const actions = make('div', 'card-actions');
-    actions.appendChild(miniButton(c.claudeSessionId && !c.adopted ? '恢复对话' : '新对话',
-      () => reopenClosed(c)));
-    const del = miniButton('彻底删除', () => deleteClosed(c));
-    del.classList.add('danger');
-    actions.appendChild(del);
-    card.appendChild(actions);
-    actions.addEventListener('click', (ev) => ev.stopPropagation());
-    return card;
-  }
-
   async function reopenClosed(c) {
     sessionError.textContent = '';
     try {
@@ -818,42 +655,6 @@
     } catch (err) {
       if (!handleAuthError(err)) sessionError.textContent = err.message;
     }
-  }
-
-  function fillOverviewGroup(container, countEl, list, emptyText) {
-    container.textContent = '';
-    countEl.textContent = String(list.length);
-    if (!list.length) {
-      container.appendChild(make('p', 'group-empty', emptyText));
-      return;
-    }
-    for (const s of list) container.appendChild(renderOverviewCard(s));
-  }
-
-  function renderOverviewCard(s) {
-    const card = make('article', 'overview-card' + (isActive('managed', managedKey(s)) ? ' active' : ''));
-    const top = make('div', 'card-top');
-    top.appendChild(make('span', 'dot ' + s.state));
-    top.appendChild(make('h3', 'card-name', s.name));
-    top.appendChild(make('span', 'card-state ' + s.state, stateLabel(s.state)));
-    const act = activityBadge(s);
-    if (act) top.appendChild(act);
-    card.appendChild(top);
-    card.appendChild(make('p', 'card-cwd', s.cwd));
-    card.appendChild(make('p', 'card-meta', metaLabel(s)));
-    const actions = make('div', 'card-actions');
-    if (s.state === 'exited') {
-      if (!s.adopted) actions.appendChild(miniButton('重启', () => restartSession(s, true)));
-      actions.appendChild(miniButton('新对话', () => restartSession(s, false)));
-    }
-    actions.appendChild(miniButton('重命名', () => renameSession(s)));
-    const closeBtn = miniButton('关闭', () => closeSession(s));
-    closeBtn.classList.add('danger');
-    actions.appendChild(closeBtn);
-    card.appendChild(actions);
-    card.addEventListener('click', () => selectSession(s));
-    actions.addEventListener('click', (ev) => ev.stopPropagation());
-    return card;
   }
 
   async function renameSession(s) {
@@ -902,7 +703,7 @@
     if (!window.confirm('关闭会话 “' + s.name + '”？\n\ntmux 会被终止。' + recover)) return;
     try {
       await api('/api/sessions/' + encodeURIComponent(s.id), { method: 'DELETE' });
-      if (s.id === currentId) showOverview();
+      if (s.id === currentId) showEmptyState();
       await refreshSessions();
     } catch (err) {
       if (!handleAuthError(err)) sessionError.textContent = err.message;
@@ -919,15 +720,14 @@
       closed = closedList || [];
       updateCwdOptions();
       renderSidebar();
-      renderOverview();
+      renderClosed();
       if (currentKind === 'managed' && currentId) {
         const cur = sessions.find((s) => s.id === currentId);
         if (!cur) {
-          showOverview();
+          showEmptyState();
         } else {
           currentSession = cur;
           updateHeader(cur);
-          renderOverview();
           // If a card is waiting but this page missed its event, restore it.
           if (cur.activity === 'needs_you' && !permissionCards.length) loadPermissions(cur.id);
         }
@@ -942,10 +742,10 @@
     stopPolling();
     pollTimer = setInterval(async () => {
       await refreshSessions();
-      if (currentKey && !timelineOlderLoaded && !timelineLoading) {
-        loadTimeline(false);
+      if (currentId) {
+        refreshComposerFromServer(currentId);
+        loadGitStatus(currentId);
       }
-      if (currentId) loadGitStatus();
     }, 5000);
   }
 
@@ -964,8 +764,6 @@
     badgeEl.textContent = metaLabel(s);
     badgeEl.className = 'badge ' + s.state;
 
-    btnBack.classList.remove('hidden');
-    btnTerminal.classList.remove('hidden');
     btnSessionMenu.classList.remove('hidden');
     sessionRename.classList.remove('hidden');
     sessionClose.classList.remove('hidden');
@@ -973,7 +771,7 @@
     // toggle(token, undefined) flips the class on every header refresh.
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || !!s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
-promptForm.classList.remove('hidden');
+    promptForm.classList.remove('hidden');
     renderHooksHint(s);
     renderPermissions();
     updateDocumentTitle();
@@ -1010,49 +808,47 @@ promptForm.classList.remove('hidden');
     autoGrowPrompt();
   }
 
-  function resetTimelineState() {
-    timelineSeq++;
-    timelineItems = [];
-    liveItems = [];
+  // resetSessionState clears everything that belongs to the selected Session
+  // except its draft. The terminal itself is reset by the WebSocket scrollback
+  // frame, so switching Sessions cannot mix output.
+  function resetSessionState() {
+    gitStatus = null;
+    gitStatusSeq++;
+    commandsSeq++;
+    commandsList = [];
+    commandMatches = [];
+    commandIndex = 0;
+    composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
     permissionCards = [];
     resolvedPermissionIDs = new Set();
     clearPermissionNote();
-    timelineBefore = 0;
-    timelineHasMore = false;
-    timelineOlderLoaded = false;
-    timelineUnavailable = false;
-    timelinePending = false;
-    timelineReason = '';
-    timelineError = '';
-    timelineLoading = false;
-    toolOpenState = new Map();
-    thinkingOpenState = new Map();
+    hideCommandPopup();
+    updateComposerMeta();
+    updateComposerFoot();
+    renderPermissions();
   }
 
-  function showOverview() {
+  function showEmptyState() {
     saveDraft();
     currentId = null;
     currentSession = null;
     currentKind = null;
     currentKey = null;
-    resetTimelineState();
-    resetWorkspaceState();
-    closeTerminal();
+    resetSessionState();
     disconnect();
     closeMenus();
-    overviewEl.classList.remove('hidden');
+    emptyStateEl.classList.remove('hidden');
     stageEl.classList.add('hidden');
     sessionView.classList.add('hidden');
     setChatAvatar('claude-multi-session');
-    btnBack.classList.add('hidden');
-    btnTerminal.classList.add('hidden');
     btnSessionMenu.classList.add('hidden');
     badgeEl.classList.add('hidden');
     subtitleEl.textContent = '';
-    titleEl.textContent = '总览';
+    titleEl.textContent = '会话';
     promptError.textContent = '';
+    setKeybarEnabled(false);
     renderSidebar();
-    renderOverview();
+    renderClosed();
   }
 
   function selectSession(s) {
@@ -1064,76 +860,68 @@ promptForm.classList.remove('hidden');
     currentId = s.id;
     currentSession = s;
     if (changed) {
-      resetTimelineState();
-      resetWorkspaceState();
+      resetSessionState();
       restoreDraft(s.id);
     }
-    overviewEl.classList.add('hidden');
+    emptyStateEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
-    applyPanelVisibility();
-    // The stage only has a width once it is visible, which the splitter limits
-    // need; restore the saved sizes now.
-    requestAnimationFrame(applyLayout);
-    setChatAvatar(s.cwd);
     sessionView.classList.remove('hidden');
+    setChatAvatar(s.cwd);
     updateHeader(s);
     renderSidebar();
-    renderOverview();
-    renderTimeline();
-    loadTimeline(false);
+    ensureTerm();
+    setKeybarEnabled(true);
     connect(s.id);
     loadPermissions(s.id);
-    loadWorkspace();
+    loadCommands(s.id);
+    loadGitStatus(s.id);
+    refreshComposerFromServer(s.id);
+    requestAnimationFrame(focusTerminal);
     closeDrawer();
   }
 
-  function showTerminal() {
-    if (!currentId) return;
-    terminalOpen = true;
-    terminalPane.classList.remove('hidden');
-    btnTerminal.setAttribute('aria-pressed', 'true');
-    btnTerminal.title = '收起终端';
-    setKeybarEnabled(true);
-    ensureTerm();
-    feedPending();
-    requestAnimationFrame(() => {
-      doFit();
-      if (termAdapter) {
-        termAdapter.scrollToBottom();
-        termAdapter.focus();
-      }
-    });
+  // ---------- recently closed ----------
+
+  function renderClosed() {
+    if (!closedSection) return;
+    closedSection.classList.toggle('hidden', !closed.length);
+    closedCount.textContent = String(closed.length);
+    closedList.textContent = '';
+    closedList.classList.toggle('hidden', !closedOpen || !closed.length);
+    closedToggle.setAttribute('aria-expanded', closedOpen ? 'true' : 'false');
+    closedChevron.classList.toggle('collapsed', !closedOpen);
+    if (!closedOpen) return;
+    for (const c of closed) closedList.appendChild(renderClosedRow(c));
   }
 
-  function closeTerminal() {
-    terminalOpen = false;
-    terminalPane.classList.add('hidden');
-    btnTerminal.setAttribute('aria-pressed', 'false');
-    btnTerminal.title = '终端';
-    setKeybarEnabled(false);
+  function renderClosedRow(c) {
+    const row = make('div', 'closed-item');
+    const main = make('div', 'closed-main');
+    main.appendChild(make('span', 'closed-name', c.name || basename(c.cwd) || '已关闭会话'));
+    main.appendChild(make('span', 'closed-meta',
+      (c.cwd || '未知目录') + ' · ' + (relativeTime(c.closedAt) || '刚刚')));
+    const actions = make('div', 'closed-actions');
+    actions.appendChild(miniButton(c.claudeSessionId && !c.adopted ? '恢复' : '新对话',
+      () => reopenClosed(c)));
+    const del = miniButton('删除', () => deleteClosed(c));
+    del.classList.add('danger');
+    actions.appendChild(del);
+    row.appendChild(main);
+    row.appendChild(actions);
+    return row;
   }
 
-  btnBack.addEventListener('click', showOverview);
-  btnTerminal.addEventListener('click', () => {
-    if (terminalOpen) closeTerminal();
-    else showTerminal();
+  closedToggle.addEventListener('click', () => {
+    closedOpen = !closedOpen;
+    renderClosed();
   });
-  btnTerminalClose.addEventListener('click', closeTerminal);
+  btnEmptyNew.addEventListener('click', openNewModal);
 
   // ---------- workspace chrome ----------
 
   btnTheme.addEventListener('click', () => {
     setAppearance({ theme: appearance.theme === 'light' ? 'dark' : 'light' });
   });
-  btnPanel.addEventListener('click', () => {
-    panelVisible = !panelVisible;
-    applyPanelVisibility();
-  });
-  btnPanelClose.addEventListener('click', () => {
-    panelVisible = false;
-    applyPanelVisibility();
-  });
-  btnFocus.addEventListener('click', showOverview);
   btnSideSettings.addEventListener('click', openSettings);
 
   // Expand/collapse every project group at once. "Expand" also clears the
@@ -1162,30 +950,10 @@ promptForm.classList.remove('hidden');
     });
   }
   btnTabNew.addEventListener('click', openNewModal);
-  if (btnOverviewNew) btnOverviewNew.addEventListener('click', openNewModal);
   sessionSearch.addEventListener('input', () => {
     sessionQuery = sessionSearch.value;
     renderSidebar();
   });
-  for (const tab of document.querySelectorAll('.rp-tab')) {
-    tab.addEventListener('click', () => {
-      for (const t of document.querySelectorAll('.rp-tab')) {
-        const on = t === tab;
-        t.classList.toggle('active', on);
-        t.setAttribute('aria-selected', on ? 'true' : 'false');
-      }
-      for (const view of document.querySelectorAll('.rp-view')) {
-        view.classList.toggle('hidden', view.id !== 'rp-' + tab.dataset.rp);
-      }
-      const id = currentWorkspaceId();
-      if (!id) return;
-      if (tab.dataset.rp === 'files') loadFiles(id, workspaceSeq);
-      else if (tab.dataset.rp === 'graph') loadGraph(id, workspaceSeq, false);
-      else loadGitStatus(id, workspaceSeq);
-    });
-  }
-  applyPanelVisibility();
-
   // ---------- drawer and menus ----------
 
   function openDrawer() {
@@ -1293,11 +1061,7 @@ promptForm.classList.remove('hidden');
       closeSettings();
       return;
     }
-    if (terminalOpen) {
-      closeTerminal();
-      return;
-    }
-    if (currentKind) showOverview();
+    if (currentKind) showEmptyState();
   });
 
   // ---------- new session ----------
@@ -1482,445 +1246,13 @@ promptForm.classList.remove('hidden');
   el('nm-cancel').addEventListener('click', closeNewModal);
   newModalBackdrop.addEventListener('click', closeNewModal);
 
-  // ---------- markdown ----------
 
-  function renderMarkdown(text) {
-    if (!text) return '';
-    if (!window.marked || !window.DOMPurify) {
-      return escapeHtml(text).replace(/\n/g, '<br>');
-    }
-    try {
-      const html = window.marked.parse(text, { gfm: true, breaks: false });
-      return window.DOMPurify.sanitize(html, {
-        USE_PROFILES: { html: true },
-        ADD_ATTR: ['target', 'rel']
-      });
-    } catch (e) {
-      return escapeHtml(text);
-    }
-  }
 
-  function hardenLinks(root) {
-    for (const a of root.querySelectorAll('a[href]')) {
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-    }
-  }
-
-  function markdownBlock(text, cls) {
-    const div = make('div', cls || 'md');
-    div.innerHTML = renderMarkdown(text);
-    hardenLinks(div);
-    return div;
-  }
-
-  // ---------- timeline ----------
-
-  function itemKey(it) {
-    return [
-      it.offset,
-      it.kind,
-      it.id || '',
-      it.name || '',
-      it.role || '',
-      it.text ? it.text.length : 0,
-      it.text ? it.text.slice(0, 48) : ''
-    ].join('|');
-  }
-
-  function mergeItems(existing, incoming) {
-    const map = new Map();
-    for (const it of existing) map.set(itemKey(it), it);
-    for (const it of incoming) map.set(itemKey(it), it);
-    return Array.from(map.values()).sort((a, b) => a.offset - b.offset);
-  }
-
-  // ---------- live hook items ----------
-
-  function statusRank(status) {
-    if (status === 'ok' || status === 'error') return 2;
-    if (status === 'running') return 1;
-    return 0;
-  }
-
-  // mergeToolItem overlays a live hook update onto an existing Tool Card. The
-  // Transcript keeps its richer fields (diff, todos, permission); the hook only
-  // makes status/result current, and a stale running event cannot reopen a
-  // completed card.
-  function mergeToolItem(history, live) {
-    const merged = Object.assign({}, history);
-    if (statusRank(live.status) >= statusRank(history.status)) {
-      if (live.status) merged.status = live.status;
-      if (live.result) merged.result = live.result;
-      if (live.truncated) merged.truncated = true;
-    }
-    if (!merged.input && live.input) merged.input = live.input;
-    if ((!merged.name || merged.name === 'unknown') && live.name) merged.name = live.name;
-    if (live.truncated) merged.truncated = true;
-    return merged;
-  }
-
-  function liveKey(item) {
-    if (item.kind === 'tool' && item.id) return 'tool:' + item.id;
-    if (item.kind === 'message' && item.role === 'user') return 'user:' + (item.text || '').trim();
-    if (item.kind === 'notice') return 'notice:' + (item.text || '');
-    return 'other:' + item.kind + ':' + item.offset;
-  }
-
-  // mergeLiveLists combines the server's live snapshot with locally received
-  // events, keeping one entry per logical item.
-  function mergeLiveLists(base, incoming) {
-    const out = [];
-    const index = new Map();
-    for (const item of (base || []).concat(incoming || [])) {
-      const key = liveKey(item);
-      if (index.has(key)) {
-        const i = index.get(key);
-        out[i] = item.kind === 'tool' ? mergeToolItem(out[i], item) : item;
-        continue;
-      }
-      index.set(key, out.length);
-      out.push(item);
-    }
-    return out;
-  }
-
-  // mergeTimeline renders Transcript history plus live hook items, deduping a
-  // live tool by tool_use_id and a live prompt by text.
-  function mergeTimeline(history, live) {
-    const out = history.slice();
-    const toolIndex = new Map();
-    out.forEach((it, i) => {
-      if (it.kind === 'tool' && it.id) toolIndex.set(it.id, i);
-    });
-    const prompts = new Set();
-    out.forEach((it) => {
-      if (it.kind === 'message' && it.role === 'user') prompts.add((it.text || '').trim());
-    });
-    for (const item of live) {
-      if (item.kind === 'tool' && item.id && toolIndex.has(item.id)) {
-        const i = toolIndex.get(item.id);
-        out[i] = mergeToolItem(out[i], item);
-        continue;
-      }
-      if (item.kind === 'message' && item.role === 'user' &&
-          prompts.has((item.text || '').trim())) {
-        continue;
-      }
-      out.push(item);
-    }
-    return out.sort((a, b) => a.offset - b.offset);
-  }
-
-  // nextLiveOffset sorts after Transcript byte offsets while staying inside
-  // JavaScript's safe integer range.
-  function nextLiveOffset() {
-    liveSeq += 1;
-    return Date.now() * 1000 + (liveSeq % 1000);
-  }
-
-  function truncateText(text, limit) {
-    if (!text || text.length <= limit) return text;
-    return text.slice(0, limit) + '\n…（内容已截断）';
-  }
-
-  function hookResultText(ev) {
-    let text = '';
-    if (ev.hook_event_name === 'PostToolUseFailure' && ev.error) {
-      text = ev.error;
-    } else {
-      const r = ev.tool_response;
-      if (typeof r === 'string') {
-        text = r;
-      } else if (r && typeof r === 'object') {
-        if (typeof r.stdout === 'string' || typeof r.stderr === 'string') {
-          const parts = [];
-          if (r.stdout) parts.push(r.stdout);
-          if (r.stderr) parts.push('[stderr]\n' + r.stderr);
-          text = parts.join('\n');
-        } else {
-          text = prettyJSON(r);
-        }
-      }
-    }
-    if (ev.is_interrupt) text = (text ? text + '\n' : '') + '[已中断]';
-    return truncateText(text, 32 * 1024);
-  }
-
-  async function loadTimeline(older) {
-    if (!currentKind || !currentKey || timelineLoading) return;
-    if (older && timelineBefore <= 0) return;
-    const key = currentKey;
-    const managedId = currentId;
-    const seq = ++timelineSeq;
-    timelineLoading = true;
-    timelineError = '';
-    renderTimeline();
-
-    const params = new URLSearchParams({ limit: '100' });
-    if (older && timelineBefore > 0) params.set('before', String(timelineBefore));
-    const url = '/api/sessions/' + encodeURIComponent(managedId) + '/timeline?' + params.toString();
-
-    try {
-      const tl = await api(url);
-      if (seq !== timelineSeq || currentKey !== key) return;
-      timelineUnavailable = !!tl.unavailable;
-      timelinePending = !!tl.pending;
-      timelineReason = tl.reason || '';
-      updateComposerMeta(tl);
-      const items = tl.items || [];
-      if (older) {
-        timelineItems = mergeItems(timelineItems, items);
-        timelineOlderLoaded = true;
-        timelineBefore = tl.before || 0;
-        timelineHasMore = !!tl.hasMore;
-      } else if (timelineOlderLoaded) {
-        timelineItems = mergeItems(timelineItems, items);
-      } else {
-        timelineItems = items;
-        timelineBefore = tl.before || 0;
-        timelineHasMore = !!tl.hasMore;
-        // Keep a locally received event that raced this response.
-        liveItems = mergeLiveLists(tl.liveItems || [], liveItems);
-      }
-    } catch (err) {
-      if (seq !== timelineSeq) return;
-      if (!handleAuthError(err)) timelineError = err.message;
-    } finally {
-      if (seq === timelineSeq) {
-        timelineLoading = false;
-        renderTimeline({ prepend: older });
-      }
-    }
-  }
-
-  function renderTimeline(options) {
-    options = options || {};
-    const oldHeight = timelineEl.scrollHeight;
-    const oldTop = timelineEl.scrollTop;
-    const nearBottom = oldHeight - oldTop - timelineEl.clientHeight < 140;
-
-    timelineItemsEl.textContent = '';
-    timelineStatusEl.classList.add('hidden');
-    timelineStatusEl.textContent = '';
-    timelineStatusEl.className = 'timeline-status hidden';
-
-    timelineMoreEl.classList.toggle('hidden',
-      !(timelineHasMore && timelineBefore > 0 && !timelineUnavailable));
-    timelineMoreEl.disabled = timelineLoading;
-
-    if (timelineError) {
-      timelineStatusEl.textContent = '读取时间线失败：' + timelineError;
-      timelineStatusEl.classList.remove('hidden');
-      timelineStatusEl.classList.add('error');
-    } else if (timelineUnavailable) {
-      timelineStatusEl.textContent = timelineReason || '暂无时间线';
-      timelineStatusEl.classList.remove('hidden');
-    } else if (timelineLoading && !timelineItems.length) {
-      timelineStatusEl.textContent = '正在读取时间线…';
-      timelineStatusEl.classList.remove('hidden');
-    }
-
-    if (!timelineItems.length && !liveItems.length) {
-      if (timelinePending && timelineReason) {
-        timelineItemsEl.appendChild(make('p', 'timeline-empty', timelineReason));
-      } else if (!timelineUnavailable) {
-        timelineItemsEl.appendChild(make('p', 'timeline-empty',
-          '暂无时间线。Prompt Box 发送的内容会出现在这里。'));
-      }
-    } else {
-      const frag = document.createDocumentFragment();
-      for (const item of mergeTimeline(timelineItems, liveItems)) frag.appendChild(renderItem(item));
-      timelineItemsEl.appendChild(frag);
-    }
-
-    if (options.prepend) {
-      const delta = timelineEl.scrollHeight - oldHeight;
-      timelineEl.scrollTop = oldTop + delta;
-    } else if (nearBottom || !oldHeight) {
-      requestAnimationFrame(() => { timelineEl.scrollTop = timelineEl.scrollHeight; });
-    } else {
-      // Replacing the list resets scrollTop in most browsers; keep the reader
-      // where they were when a background refresh lands.
-      timelineEl.scrollTop = oldTop;
-    }
-  }
-
-  timelineMoreEl.addEventListener('click', () => loadTimeline(true));
-
-  function renderItem(item) {
-    switch (item.kind) {
-      case 'message': return renderMessage(item);
-      case 'thinking': return renderThinking(item);
-      case 'tool': return renderTool(item);
-      case 'notice': return renderNotice(item);
-      default: return make('div', 'notice info', item.text || '');
-    }
-  }
-
-  function renderMessage(item) {
-    const art = make('article', 'msg ' + (item.role === 'user' ? 'user' : 'assistant'));
-    const head = make('div', 'msg-head');
-    head.appendChild(make('span', 'msg-author', item.role === 'user' ? '你' : 'Claude'));
-    if (item.timestamp) head.appendChild(make('time', 'msg-time', formatTimestamp(item.timestamp)));
-    art.appendChild(head);
-    art.appendChild(markdownBlock(item.text || ''));
-    return art;
-  }
-
-  function applyDetailsState(details, key, defaultOpen, stateMap) {
-    details.dataset.key = key;
-    const known = stateMap.get(key);
-    details.open = known === undefined ? defaultOpen : known;
-    details.addEventListener('toggle', () => stateMap.set(key, details.open));
-  }
-
-  function renderThinking(item) {
-    const details = make('details', 'thinking');
-    applyDetailsState(details, 'thinking:' + itemKey(item), false, thinkingOpenState);
-    const summary = make('summary', 'thinking-head');
-    summary.appendChild(make('span', 'thinking-label', '思考'));
-    const chars = (item.text || '').length;
-    if (chars) summary.appendChild(make('span', 'thinking-size', chars + ' 字'));
-    details.appendChild(summary);
-    details.appendChild(make('div', 'thinking-body', item.text || ''));
-    return details;
-  }
-
-  function renderNotice(item) {
-    const isError = item.level === 'error';
-    const notice = make('div', 'notice ' + (isError ? 'error' : 'info'));
-    notice.appendChild(make('span', 'notice-mark', isError ? '!' : 'i'));
-    notice.appendChild(make('span', 'notice-text', item.text || ''));
-    return notice;
-  }
-
-  function toolIcon(name) {
-    switch (name) {
-      case 'Bash': return '$';
-      case 'Edit': return '±';
-      case 'Write': return '+';
-      case 'Read': return '≡';
-      case 'Grep': return '⌕';
-      case 'Glob': return '*';
-      case 'Agent':
-      case 'Task': return '◈';
-      case 'TodoWrite': return '☑';
-      case 'ExitPlanMode': return '▤';
-      default: return '·';
-    }
-  }
-
-  function inputOf(item) {
-    return item.input && typeof item.input === 'object' && !Array.isArray(item.input) ? item.input : {};
-  }
-
-  function firstLine(text) {
-    return String(text || '').split('\n')[0];
-  }
-
-  function toolBrief(item) {
-    const input = inputOf(item);
-    switch (item.name) {
-      case 'Bash':
-        return input.description || firstLine(input.command);
-      case 'Edit':
-        return basename(input.file_path || (item.diff && item.diff.filePath));
-      case 'Write':
-        return basename(input.file_path || (item.diff && item.diff.filePath));
-      case 'Read':
-        return basename(input.file_path);
-      case 'Grep':
-        return input.pattern || '';
-      case 'Glob':
-        return input.pattern || '';
-      case 'Agent':
-      case 'Task':
-        return (item.agent && item.agent.description) || input.description || input.subagent_type || '';
-      case 'TodoWrite': {
-        const todos = item.todos || [];
-        const done = todos.filter((t) => t.status === 'completed').length;
-        return todos.length ? done + '/' + todos.length + ' 完成' : '';
-      }
-      case 'ExitPlanMode':
-        return '计划';
-      default:
-        return '';
-    }
-  }
-
-  function permissionLabel(p) {
-    if (!p) return '';
-    const label = p.decision === 'reject' ? '已拒绝' : '已允许';
-    return p.source ? label + ' · ' + p.source : label;
-  }
-
-  function renderTool(item) {
-    // Errors and any permission decision need to be seen; thinking and
-    // ordinary tool calls stay collapsed.
-    const p = item.permission;
-    const notablePermission = !!p;
-    const openByDefault = item.status === 'error' ||
-      notablePermission || item.name === 'ExitPlanMode' || !!item.plan;
-    const details = make('details', 'tool-card tool-' + String(item.name || 'unknown').toLowerCase());
-    applyDetailsState(details, 'tool:' + itemKey(item), openByDefault, toolOpenState);
-
-    const summary = make('summary', 'tool-summary');
-    summary.appendChild(make('span', 'tool-ico', toolIcon(item.name)));
-    summary.appendChild(make('span', 'tool-name', item.name || '工具'));
-    summary.appendChild(make('span', 'tool-brief', toolBrief(item)));
-    const badges = make('span', 'tool-badges');
-    if (item.permission) {
-      const bad = item.permission.decision === 'reject';
-      badges.appendChild(make('span', 'pill ' + (bad ? 'perm-bad' : 'perm-ok'), permissionLabel(item.permission)));
-    }
-    if (item.status === 'running') {
-      badges.appendChild(make('span', 'pill running', '运行中'));
-    } else if (item.status === 'error') {
-      badges.appendChild(make('span', 'pill bad', '失败'));
-    } else {
-      badges.appendChild(make('span', 'pill ok', '完成'));
-    }
-    summary.appendChild(badges);
-    details.appendChild(summary);
-
-    const body = make('div', 'tool-body');
-    if (item.plan) {
-      body.appendChild(section('计划', markdownBlock(item.plan)));
-    }
-    const inputNode = renderToolInput(item);
-    if (inputNode) body.appendChild(inputNode);
-    if (item.diff) body.appendChild(renderDiff(item.diff));
-    if (item.todos && item.todos.length) body.appendChild(renderTodos(item.todos));
-    if (item.agent) body.appendChild(renderAgent(item.agent));
-    if (item.result) {
-      body.appendChild(preBlock('结果', item.result));
-    } else if (item.status === 'running') {
-      body.appendChild(make('p', 'tool-note', '运行中…'));
-    }
-    if (item.truncated) body.appendChild(make('p', 'tool-note', '内容已截断。'));
-    details.appendChild(body);
-    return details;
-  }
-
-  function section(label, node) {
-    const wrap = make('div', 'tool-section');
-    wrap.appendChild(make('div', 'section-label', label));
-    wrap.appendChild(node);
-    return wrap;
-  }
 
   function preText(text) {
     const pre = make('pre', 'tool-result');
     pre.textContent = text;
     return pre;
-  }
-
-  function preBlock(label, text) {
-    const wrap = make('div', 'tool-section');
-    wrap.appendChild(make('div', 'section-label', label));
-    wrap.appendChild(preText(text));
-    return wrap;
   }
 
   function prettyJSON(value) {
@@ -1929,91 +1261,6 @@ promptForm.classList.remove('hidden');
     } catch (e) {
       return String(value);
     }
-  }
-
-  function renderToolInput(item) {
-    const input = inputOf(item);
-    switch (item.name) {
-      case 'Bash': {
-        const wrap = make('div', 'tool-section');
-        wrap.appendChild(make('div', 'section-label', '命令'));
-        if (input.description) wrap.appendChild(make('p', 'tool-desc', input.description));
-        wrap.appendChild(preText(input.command || ''));
-        return wrap;
-      }
-      case 'Edit':
-      case 'Write': {
-        const wrap = make('div', 'tool-section');
-        wrap.appendChild(make('div', 'section-label', '文件'));
-        wrap.appendChild(make('p', 'file-path', input.file_path || (item.diff && item.diff.filePath) || ''));
-        if (item.diff) return wrap;
-        if (item.name === 'Write' && input.content !== undefined) {
-          wrap.appendChild(preText(input.content));
-          return wrap;
-        }
-        if (input.old_string !== undefined) {
-          wrap.appendChild(make('p', 'tool-desc', '旧内容'));
-          wrap.appendChild(preText(input.old_string));
-          wrap.appendChild(make('p', 'tool-desc', '新内容'));
-          wrap.appendChild(preText(input.new_string || ''));
-        }
-        return wrap;
-      }
-      case 'TodoWrite':
-      case 'ExitPlanMode':
-      case 'Agent':
-      case 'Task':
-        return null;
-      default:
-        return preBlock('参数', prettyJSON(input));
-    }
-  }
-
-  function renderDiff(diff) {
-    const wrap = make('div', 'tool-section diff');
-    const label = diff.filePath ? '差异 · ' + diff.filePath : '差异';
-    wrap.appendChild(make('div', 'section-label', label));
-    for (const h of diff.hunks || []) {
-      wrap.appendChild(make('div', 'hunk-head',
-        '@@ -' + h.oldStart + ',' + h.oldLines + ' +' + h.newStart + ',' + h.newLines + ' @@'));
-      const lines = make('div', 'diff-lines');
-      for (const line of h.lines || []) {
-        const cls = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : 'ctx';
-        lines.appendChild(make('div', 'diff-line ' + cls, line));
-      }
-      wrap.appendChild(lines);
-    }
-    if (diff.truncated) wrap.appendChild(make('p', 'tool-note', '差异已截断。'));
-    return wrap;
-  }
-
-  function renderTodos(todos) {
-    const list = make('ul', 'todos');
-    for (const t of todos) {
-      const status = t.status || 'pending';
-      const li = make('li', 'todo ' + status);
-      li.appendChild(make('span', 'todo-mark', status === 'completed' ? '✓' : status === 'in_progress' ? '•' : '○'));
-      const body = make('div', 'todo-body');
-      body.appendChild(make('span', 'todo-content', t.content || ''));
-      if (t.activeForm && status === 'in_progress') body.appendChild(make('span', 'todo-active', t.activeForm));
-      li.appendChild(body);
-      list.appendChild(li);
-    }
-    return list;
-  }
-
-  function renderAgent(agent) {
-    const wrap = make('div', 'tool-section agent');
-    const meta = [];
-    if (agent.subagentType) meta.push(agent.subagentType);
-    if (agent.model) meta.push(agent.model);
-    if (agent.agentId) meta.push('agent ' + agent.agentId);
-    if (agent.status) meta.push(agent.status);
-    if (agent.async) meta.push('async');
-    if (meta.length) wrap.appendChild(make('div', 'agent-meta', meta.join(' · ')));
-    if (agent.description) wrap.appendChild(make('p', 'agent-desc', agent.description));
-    if (agent.prompt) wrap.appendChild(preBlock('提示', agent.prompt));
-    return wrap;
   }
 
   // ---------- permission cards ----------
@@ -2139,7 +1386,7 @@ promptForm.classList.remove('hidden');
       });
       removePermissionCard(id);
       setPermissionNote(decisionNote(decision), decision === 'timeout');
-      if (decision === 'terminal') showTerminal();
+      if (decision === 'terminal') focusTerminal();
       await refreshSessions();
     } catch (err) {
       if (err.status === 404 || err.status === 409) {
@@ -2168,672 +1415,43 @@ promptForm.classList.remove('hidden');
     }
   }
 
-  // ---------- workspace panels: Git, files, graph ----------
 
-  function resetWorkspaceState() {
-    workspaceSeq++;
-    gitStatus = null;
-    gitStatusSeq++;
-    filesList = [];
-    filesTruncated = false;
-    filesAvailable = true;
-    filesReason = '';
-    filesLoadedFor = null;
-    gitLog = null;
-    gitLogLimit = 200;
-    gitLogLoading = false;
-    gitSelectedPath = '';
-    gitSelectedDiff = null;
-    diffLoading = false;
-    changesQuery = '';
-    filesQuery = '';
-    if (changesFilter) changesFilter.value = '';
-    if (filesFilter) filesFilter.value = '';
-    openDirs = new Set();
-    openDirsFor = null;
-    editorPath = '';
-    editorFile = null;
-    editorLoading = false;
-    commandsList = [];
-    commandMatches = [];
-    commandIndex = 0;
-    composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
-    hideCommandPopup();
-    if (changesFilesEl) renderChanges();
-    if (fileTreeEl) renderFiles();
-    if (graphBodyEl) renderGraph();
-    updateComposerMeta();
-    updateComposerFoot();
-  }
 
-  function currentWorkspaceId() {
-    return currentKind === 'managed' ? currentId : null;
-  }
 
-  function activeRightTab() {
-    const on = document.querySelector('.rp-tab.active');
-    return on ? on.dataset.rp : 'changes';
-  }
 
-  function loadWorkspace() {
-    const id = currentWorkspaceId();
-    if (!id) return;
-    const seq = workspaceSeq;
-    loadCommands(id, seq);
-    loadGitStatus(id, seq);
-    if (activeRightTab() === 'files') loadFiles(id, seq);
-    else if (activeRightTab() === 'graph') loadGraph(id, seq, false);
-  }
 
-  async function loadCommands(id, seq) {
+  // ---------- composer metadata and actions ----------
+
+  // loadCommands fetches the slash-command list used by the composer popup.
+  async function loadCommands(id) {
+    const seq = ++commandsSeq;
     try {
       const res = await api('/api/sessions/' + encodeURIComponent(id) + '/commands');
-      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      if (currentId !== id || commandsSeq !== seq) return;
       commandsList = (res && res.commands) || [];
     } catch (err) {
       if (handleAuthError(err)) return;
-      if (currentWorkspaceId() === id && workspaceSeq === seq) commandsList = [];
+      if (currentId === id && commandsSeq === seq) commandsList = [];
     }
   }
 
-  async function loadGitStatus(idParam, seqParam) {
-    const id = idParam || currentWorkspaceId();
-    const seq = seqParam === undefined ? workspaceSeq : seqParam;
+  // loadGitStatus feeds only the composer footer now; the right panel is gone.
+  async function loadGitStatus(idParam) {
+    const id = idParam || currentId;
     if (!id) return;
     const req = ++gitStatusSeq;
     try {
       const st = await api('/api/sessions/' + encodeURIComponent(id) + '/git');
-      if (currentWorkspaceId() !== id || workspaceSeq !== seq || req !== gitStatusSeq) return;
+      if (currentId !== id || req !== gitStatusSeq) return;
       gitStatus = st;
     } catch (err) {
       if (handleAuthError(err)) return;
-      if (currentWorkspaceId() !== id || workspaceSeq !== seq || req !== gitStatusSeq) return;
+      if (currentId !== id || req !== gitStatusSeq) return;
       gitStatus = { available: false, reason: err.message, files: [] };
     }
-    if (currentWorkspaceId() === id && workspaceSeq === seq && req === gitStatusSeq) {
-      renderChanges();
-      if (activeRightTab() === 'files') renderFiles();
-      updateComposerFoot();
-    }
+    if (currentId === id && req === gitStatusSeq) updateComposerFoot();
   }
 
-  function statusByPath() {
-    const map = new Map();
-    const files = gitStatus && gitStatus.available ? gitStatus.files : [];
-    for (const f of files || []) map.set(f.path, f.status);
-    return map;
-  }
-
-  function fileIconClass(path) {
-    const ext = (path.split('.').pop() || '').toLowerCase();
-    const known = {
-      go: 'go', ts: 'ts', tsx: 'tsx', js: 'js', jsx: 'jsx', json: 'pkg',
-      md: 'md', css: 'css', html: 'html', sh: 'sh', py: 'py', yml: 'yml',
-      yaml: 'yml', toml: 'toml', mod: 'pkg', sum: 'pkg'
-    };
-    return 'file-icon ' + (known[ext] || 'txt');
-  }
-
-  function fileIconLabel(path) {
-    const ext = (path.split('.').pop() || '').toLowerCase();
-    const known = {
-      go: 'GO', ts: 'TS', tsx: 'TSX', js: 'JS', jsx: 'JSX', json: '{}',
-      md: 'MD', css: 'CSS', html: '<>', sh: 'SH', py: 'PY', yml: 'YML',
-      yaml: 'YML', toml: 'TML', mod: 'MOD', sum: 'SUM'
-    };
-    return known[ext] || '·';
-  }
-
-  // ---------- changes ----------
-
-  let diffSeq = 0;
-
-  async function loadDiff(path) {
-    const id = currentWorkspaceId();
-    if (!id) return;
-    const seq = ++diffSeq;
-    gitSelectedPath = path;
-    gitSelectedDiff = null;
-    diffLoading = true;
-    renderChanges();
-    try {
-      const d = await api('/api/sessions/' + encodeURIComponent(id) +
-        '/git/diff?path=' + encodeURIComponent(path));
-      if (seq !== diffSeq || currentWorkspaceId() !== id) return;
-      gitSelectedDiff = d;
-    } catch (err) {
-      if (handleAuthError(err)) return;
-      if (seq === diffSeq && currentWorkspaceId() === id) {
-        gitSelectedDiff = { available: false, reason: err.message, patch: '' };
-      }
-    } finally {
-      if (seq === diffSeq) {
-        diffLoading = false;
-        if (currentWorkspaceId() === id) renderChanges();
-      }
-    }
-  }
-
-  function renderChanges() {
-    if (!changesFilesEl) return;
-    const st = gitStatus;
-    const files = st && st.available && Array.isArray(st.files) ? st.files : [];
-    if (rpChangesCount) rpChangesCount.textContent = String(files.length);
-
-    if (rpChangesStat) {
-      if (!st) {
-        rpChangesStat.textContent = '读取中…';
-      } else if (!st.available) {
-        rpChangesStat.textContent = '';
-      } else if (!files.length) {
-        rpChangesStat.textContent = '0 files';
-      } else {
-        rpChangesStat.textContent = files.length + ' files';
-        rpChangesStat.appendChild(make('span', 'add', ' +' + (st.additions || 0)));
-        rpChangesStat.appendChild(make('span', 'del', ' -' + (st.deletions || 0)));
-      }
-    }
-
-    const q = changesQuery.trim().toLowerCase();
-    const visible = q ? files.filter((f) => f.path.toLowerCase().indexOf(q) >= 0) : files;
-    if (!visible.some((f) => f.path === gitSelectedPath)) {
-      gitSelectedPath = visible.length ? visible[0].path : '';
-      gitSelectedDiff = null;
-      if (gitSelectedPath && !diffLoading) loadDiff(gitSelectedPath);
-    }
-
-    changesFilesEl.textContent = '';
-    if (!st) {
-      changesFilesEl.appendChild(make('p', 'changes-empty', '读取工作区变更…'));
-    } else if (!st.available) {
-      changesFilesEl.appendChild(make('p', 'changes-empty', st.reason || '无法读取 Git 状态'));
-    } else if (!files.length) {
-      changesFilesEl.appendChild(make('p', 'changes-empty', '工作区干净，没有未提交的变更。'));
-    } else if (!visible.length) {
-      changesFilesEl.appendChild(make('p', 'changes-empty', '没有匹配的文件。'));
-    } else {
-      for (const f of visible) {
-        const row = make('div', 'file-row' + (f.path === gitSelectedPath ? ' selected' : ''));
-        row.appendChild(make('span', 'file-status ' + f.status, f.status));
-        row.appendChild(make('span', fileIconClass(f.path), fileIconLabel(f.path)));
-        row.appendChild(make('span', 'file-name', f.path));
-        const stat = make('span', 'file-stat');
-        if (f.additions) stat.appendChild(make('span', 'add', '+' + f.additions));
-        if (f.deletions) stat.appendChild(make('span', 'del', ' -' + f.deletions));
-        if (f.binary) stat.appendChild(make('span', 'rp-hint', ' bin'));
-        row.appendChild(stat);
-        row.title = f.path;
-        row.addEventListener('click', () => loadDiff(f.path));
-        changesFilesEl.appendChild(row);
-      }
-    }
-    renderSelectedDiff();
-  }
-
-  function renderSelectedDiff() {
-    if (!diffHeadEl || !diffCodeEl) return;
-    diffHeadEl.textContent = '';
-    const code = document.createElement('code');
-    diffCodeEl.textContent = '';
-    diffCodeEl.appendChild(code);
-
-    if (!gitSelectedPath) {
-      diffHeadEl.appendChild(make('span', 'rp-hint', '选择左侧文件查看 diff'));
-      return;
-    }
-    const info = (gitStatus && gitStatus.available ? gitStatus.files : [])
-      .find((f) => f.path === gitSelectedPath);
-    diffHeadEl.appendChild(make('span', fileIconClass(gitSelectedPath), fileIconLabel(gitSelectedPath)));
-    diffHeadEl.appendChild(make('span', 'file-name', gitSelectedPath));
-    diffHeadEl.appendChild(make('span', 'rp-spacer'));
-    if (info) {
-      if (info.additions) diffHeadEl.appendChild(make('span', 'add', '+' + info.additions));
-      if (info.deletions) diffHeadEl.appendChild(make('span', 'del', '-' + info.deletions));
-    }
-
-    if (diffLoading) {
-      code.textContent = '读取 diff…';
-      return;
-    }
-    const d = gitSelectedDiff;
-    if (!d) return;
-    if (!d.available) {
-      code.textContent = d.reason || '无法读取 diff';
-      return;
-    }
-    if (d.binary) {
-      code.textContent = '二进制文件，无法显示 diff。';
-      return;
-    }
-    const lines = (d.patch || '').split('\n');
-    if (lines.length === 1 && lines[0] === '') {
-      code.textContent = '没有可显示的 diff。';
-      return;
-    }
-    const cap = 4000;
-    lines.slice(0, cap).forEach((line) => {
-      let cls = 'diff-line';
-      if (line.indexOf('@@') === 0) cls += ' hunk';
-      else if (line.indexOf('+') === 0 && line.indexOf('+++') !== 0) cls += ' add-line';
-      else if (line.indexOf('-') === 0 && line.indexOf('---') !== 0) cls += ' del-line';
-      else if (line.indexOf('diff --git') === 0 || line.indexOf('index ') === 0 ||
-               line.indexOf('--- ') === 0 || line.indexOf('+++ ') === 0 ||
-               line.indexOf('new file') === 0 || line.indexOf('deleted file') === 0)
-        cls += ' meta';
-      code.appendChild(make('div', cls, line === '' ? ' ' : line));
-    });
-    if (lines.length > cap || d.truncated) {
-      code.appendChild(make('div', 'meta', '…（diff 内容已截断）'));
-    }
-  }
-
-  // ---------- files ----------
-
-  async function loadFiles(idParam, seqParam) {
-    const id = idParam || currentWorkspaceId();
-    const seq = seqParam === undefined ? workspaceSeq : seqParam;
-    if (!id) return;
-    try {
-      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/files');
-      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
-      filesAvailable = !res || res.available !== false;
-      filesReason = (res && res.reason) || '';
-      filesList = (res && res.files) || [];
-      filesTruncated = !!(res && res.truncated);
-      filesLoadedFor = id;
-      if (editorPath && filesList.indexOf(editorPath) < 0) {
-        editorPath = '';
-        editorFile = null;
-      }
-    } catch (err) {
-      if (handleAuthError(err)) return;
-      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
-      filesAvailable = false;
-      filesReason = err.message;
-      filesList = [];
-      filesLoadedFor = id;
-    }
-    renderFiles();
-  }
-
-  function buildFileRoot() {
-    const root = { dirs: new Map(), files: [] };
-    for (const path of filesList) {
-      const parts = path.split('/');
-      let node = root;
-      for (let i = 0; i < parts.length; i++) {
-        if (i === parts.length - 1) {
-          node.files.push({ name: parts[i], path });
-        } else {
-          if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [] });
-          node = node.dirs.get(parts[i]);
-        }
-      }
-    }
-    return root;
-  }
-
-  function renderFiles() {
-    if (!fileTreeEl) return;
-    const status = statusByPath();
-    fileTreeEl.textContent = '';
-    if (editorTabEl) editorTabEl.textContent = editorPath || '未选择文件';
-
-    if (filesLoadedFor !== currentId) {
-      fileTreeEl.appendChild(make('p', 'changes-empty', '读取文件列表…'));
-      renderEditor();
-      return;
-    }
-    if (!filesAvailable) {
-      fileTreeEl.appendChild(make('p', 'changes-empty', filesReason || '无法读取文件列表'));
-      renderEditor();
-      return;
-    }
-
-    const q = filesQuery.trim().toLowerCase();
-    if (q) {
-      const matches = filesList.filter((p) => p.toLowerCase().indexOf(q) >= 0).slice(0, 500);
-      if (!matches.length) fileTreeEl.appendChild(make('p', 'changes-empty', '没有匹配的文件。'));
-      for (const path of matches) {
-        const row = make('div', 'tree-row file' + (path === editorPath ? ' active' : ''));
-        row.appendChild(make('span', fileIconClass(path), fileIconLabel(path)));
-        row.appendChild(make('span', 'file-name', path));
-        const st = status.get(path);
-        if (st) row.appendChild(make('span', 'tree-status ' + st, st));
-        row.title = path;
-        row.addEventListener('click', () => loadEditorFile(path));
-        fileTreeEl.appendChild(row);
-      }
-      return;
-    }
-
-    const root = buildFileRoot();
-    if (openDirsFor !== currentId) {
-      openDirsFor = currentId;
-      // Open the top level so the list is useful immediately; deeper folders
-      // stay collapsed for large repositories.
-      openDirs = new Set(root.dirs.keys());
-    }
-    renderTreeChildren(root, 0, '', status);
-    if (filesTruncated) {
-      fileTreeEl.appendChild(make('p', 'changes-empty', '文件过多，只显示前 ' + filesList.length + ' 个。'));
-    }
-    renderEditor();
-  }
-
-  function renderTreeChildren(node, depth, prefix, status) {
-    const dirs = Array.from(node.dirs.keys()).sort();
-    for (const name of dirs) {
-      const path = prefix ? prefix + '/' + name : name;
-      const open = openDirs.has(path);
-      const row = make('div', 'tree-row dir' + (open ? ' open' : ''));
-      row.style.paddingLeft = (8 + depth * 14) + 'px';
-      row.appendChild(make('span', 'tree-caret', open ? '⌄' : '›'));
-      row.appendChild(make('span', 'tree-icon dir'));
-      row.appendChild(make('span', 'tree-name', name));
-      row.addEventListener('click', () => {
-        if (open) openDirs.delete(path);
-        else openDirs.add(path);
-        renderFiles();
-      });
-      fileTreeEl.appendChild(row);
-      if (open) renderTreeChildren(node.dirs.get(name), depth + 1, path, status);
-    }
-    const files = node.files.slice().sort((a, b) => a.name.localeCompare(b.name));
-    for (const f of files) {
-      const row = make('div', 'tree-row file' + (f.path === editorPath ? ' active' : ''));
-      row.style.paddingLeft = (20 + depth * 14) + 'px';
-      row.appendChild(make('span', fileIconClass(f.path), fileIconLabel(f.path)));
-      row.appendChild(make('span', 'tree-name', f.name));
-      const st = status.get(f.path);
-      if (st) row.appendChild(make('span', 'tree-status ' + st, st));
-      row.title = f.path;
-      row.addEventListener('click', () => loadEditorFile(f.path));
-      fileTreeEl.appendChild(row);
-    }
-  }
-
-  async function loadEditorFile(path) {
-    const id = currentWorkspaceId();
-    if (!id) return;
-    editorPath = path;
-    editorFile = null;
-    editorLoading = true;
-    renderFiles();
-    try {
-      const f = await api('/api/sessions/' + encodeURIComponent(id) +
-        '/file?path=' + encodeURIComponent(path));
-      if (currentWorkspaceId() !== id || editorPath !== path) return;
-      editorFile = f;
-    } catch (err) {
-      if (handleAuthError(err)) return;
-      if (currentWorkspaceId() === id && editorPath === path) {
-        editorFile = { available: false, reason: err.message, content: '' };
-      }
-    } finally {
-      if (currentWorkspaceId() === id && editorPath === path) {
-        editorLoading = false;
-        renderEditor();
-      }
-    }
-  }
-
-  function renderEditor() {
-    if (!editorCodeEl) return;
-    if (editorTabEl) editorTabEl.textContent = editorPath || '未选择文件';
-    if (editorCrumbEl) {
-      editorCrumbEl.textContent = editorPath || '';
-      editorCrumbEl.title = editorPath || '';
-    }
-    const code = document.createElement('code');
-    editorCodeEl.textContent = '';
-    editorCodeEl.appendChild(code);
-
-    if (!editorPath) {
-      code.textContent = '从左侧选择文件查看内容（只读）。';
-      return;
-    }
-    if (editorLoading) {
-      code.textContent = '读取文件…';
-      return;
-    }
-    const f = editorFile;
-    if (!f) return;
-    if (!f.available) {
-      code.textContent = f.reason || '无法读取文件';
-      return;
-    }
-    if (f.binary) {
-      code.textContent = '二进制文件，无法显示内容。';
-      return;
-    }
-    const lines = (f.content || '').split('\n');
-    const cap = 5000;
-    lines.slice(0, cap).forEach((line, i) => {
-      const row = make('div', 'code-line');
-      row.appendChild(make('span', 'ln', String(i + 1)));
-      row.appendChild(document.createTextNode(line === '' ? ' ' : line));
-      code.appendChild(row);
-    });
-    if (lines.length > cap || f.truncated) {
-      code.appendChild(make('div', 'changes-empty', '…（文件内容已截断）'));
-    }
-  }
-
-  // ---------- graph ----------
-
-  async function loadGraph(idParam, seqParam, more) {
-    const id = idParam || currentWorkspaceId();
-    const seq = seqParam === undefined ? workspaceSeq : seqParam;
-    if (!id || gitLogLoading) return;
-    const limit = more ? Math.min(500, gitLogLimit + 200) : gitLogLimit;
-    gitLogLoading = true;
-    renderGraph();
-    try {
-      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/git/log?limit=' + limit);
-      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
-      gitLog = res || { available: false, reason: '没有返回提交图', commits: [] };
-      if (res && res.available) gitLogLimit = limit;
-    } catch (err) {
-      if (handleAuthError(err)) return;
-      if (currentWorkspaceId() === id && workspaceSeq === seq) {
-        gitLog = { available: false, reason: err.message, commits: [] };
-      }
-    } finally {
-      gitLogLoading = false;
-      if (currentWorkspaceId() === id && workspaceSeq === seq) renderGraph();
-    }
-  }
-
-  function layoutGraph(commits) {
-    const LANE_COLORS = 8;
-    let lanes = [];
-    let next = 0;
-    const rows = [];
-    for (const c of commits) {
-      const input = lanes;
-      let col = input.findIndex((l) => l.hash === c.hash);
-      let color;
-      const tip = col < 0;
-      if (tip) {
-        col = input.length;
-        color = next++ % LANE_COLORS;
-      } else {
-        color = input[col].color;
-      }
-      const output = [];
-      const edges = [];
-      const through = [];
-      let first = -1;
-      input.forEach((l, i) => {
-        if (l.hash === c.hash) {
-          through.push(-1);
-          if (i === col && c.parents && c.parents[0]) {
-            first = output.push({ hash: c.parents[0], color }) - 1;
-          }
-        } else {
-          through.push(output.push(l) - 1);
-        }
-      });
-      if (tip && c.parents && c.parents[0]) {
-        first = output.push({ hash: c.parents[0], color }) - 1;
-      }
-      const parents = c.parents || [];
-      parents.forEach((p, k) => {
-        if (k === 0) {
-          edges.push(first);
-          return;
-        }
-        let at = output.findIndex((l) => l.hash === p);
-        if (at < 0) at = output.push({ hash: p, color: next++ % LANE_COLORS }) - 1;
-        edges.push(at);
-      });
-      rows.push({ col, color, input, output, edges, through });
-      lanes = output;
-    }
-    return rows;
-  }
-
-  function graphCell(row, head, height) {
-    const W = 14;
-    const mid = height / 2;
-    const x = (i) => W / 2 + i * W;
-    const width = Math.max(row.input.length, row.output.length, row.col + 1, 1) * W;
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('class', 'graph-cell');
-    svg.setAttribute('width', String(width));
-    svg.setAttribute('height', String(height));
-    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-    const byColor = new Map();
-    const add = (color, d) => {
-      if (!d) return;
-      byColor.set(color, (byColor.get(color) || '') + d);
-    };
-    const curve = (i, j) =>
-      'M ' + x(i) + ' 0 C ' + x(i) + ' ' + mid + ', ' + x(j) + ' ' + mid + ', ' + x(j) + ' ' + height;
-
-    row.input.forEach((lane, i) => {
-      const through = row.through[i];
-      add(lane.color, through < 0
-        ? 'M ' + x(i) + ' 0 L ' + x(row.col) + ' ' + mid
-        : curve(i, through));
-    });
-    row.edges.forEach((j) => {
-      if (j === undefined || j === null || j < 0) return;
-      const lane = row.output[j];
-      if (!lane) return;
-      add(lane.color, 'M ' + x(row.col) + ' ' + mid + ' L ' + x(j) + ' ' + height);
-    });
-    byColor.forEach((d, color) => {
-      const path = document.createElementNS(ns, 'path');
-      path.setAttribute('d', d);
-      path.setAttribute('fill', 'none');
-      path.setAttribute('stroke', 'var(--graph-' + ((color % 8) + 1) + ')');
-      path.setAttribute('stroke-width', '1.5');
-      svg.appendChild(path);
-    });
-    const nodeColor = 'var(--graph-' + ((row.color % 8) + 1) + ')';
-    const circle = document.createElementNS(ns, 'circle');
-    circle.setAttribute('cx', String(x(row.col)));
-    circle.setAttribute('cy', String(mid));
-    circle.setAttribute('r', head ? '4.5' : '3.5');
-    circle.setAttribute('fill', head ? 'var(--panel)' : nodeColor);
-    circle.setAttribute('stroke', nodeColor);
-    circle.setAttribute('stroke-width', '1.5');
-    svg.appendChild(circle);
-    if (head) {
-      const dot = document.createElementNS(ns, 'circle');
-      dot.setAttribute('cx', String(x(row.col)));
-      dot.setAttribute('cy', String(mid));
-      dot.setAttribute('r', '1.8');
-      dot.setAttribute('fill', nodeColor);
-      svg.appendChild(dot);
-    }
-    return svg;
-  }
-
-  function refChips(refs) {
-    const frag = document.createDocumentFragment();
-    const list = refs || [];
-    const hasHead = list.indexOf('HEAD') >= 0;
-    const names = list.filter((r) => r !== 'HEAD');
-    const headAttached = hasHead && names.length > 0;
-    if (hasHead && !headAttached) {
-      frag.appendChild(make('span', 'graph-ref head', 'HEAD'));
-    }
-    names.forEach((ref, i) => {
-      let label = ref;
-      let cls = 'graph-ref';
-      if (ref.indexOf('refs/heads/') === 0) {
-        label = ref.slice('refs/heads/'.length);
-        cls += ' local';
-      } else if (ref.indexOf('refs/remotes/') === 0) {
-        label = ref.slice('refs/remotes/'.length);
-        cls += ' remote';
-      } else if (ref.indexOf('refs/tags/') === 0) {
-        label = ref.slice('refs/tags/'.length);
-        cls += ' tag';
-      } else if (ref.indexOf('refs/') === 0) {
-        label = ref.slice('refs/'.length);
-        cls += ' tag';
-      }
-      if (headAttached && i === 0) cls += ' head';
-      const chip = make('span', cls, label);
-      chip.title = ref;
-      frag.appendChild(chip);
-    });
-    return frag;
-  }
-
-  function renderGraph() {
-    if (!graphBodyEl) return;
-    graphBodyEl.textContent = '';
-    const log = gitLog;
-    if (graphStatEl) {
-      graphStatEl.textContent = log && log.available
-        ? log.commits.length + (log.hasMore ? '+' : '') + ' commits'
-        : '';
-    }
-    if (!log) {
-      graphBodyEl.appendChild(make('p', 'graph-empty', '读取提交图…'));
-      return;
-    }
-    if (!log.available) {
-      graphBodyEl.appendChild(make('p', 'graph-empty', log.reason || '无法读取提交图'));
-      return;
-    }
-    if (!log.commits.length) {
-      graphBodyEl.appendChild(make('p', 'graph-empty', '这个仓库还没有提交。'));
-      return;
-    }
-    const rows = layoutGraph(log.commits);
-    log.commits.forEach((c, i) => {
-      const row = make('div', 'graph-row');
-      row.appendChild(graphCell(rows[i], (c.refs || []).indexOf('HEAD') >= 0, 28));
-      row.appendChild(refChips(c.refs));
-      row.appendChild(make('code', 'graph-hash', c.short));
-      row.appendChild(make('span', 'graph-subject', c.subject));
-      row.appendChild(make('span', 'graph-author', c.author));
-      const time = make('span', 'graph-time', relativeTime(c.time * 1000));
-      time.title = new Date(c.time * 1000).toLocaleString();
-      row.appendChild(time);
-      row.title = c.hash;
-      graphBodyEl.appendChild(row);
-    });
-    if (log.hasMore) {
-      const more = make('button', 'graph-more',
-        gitLogLimit >= 500 ? '已到 500 条上限' : '加载更多');
-      more.type = 'button';
-      more.disabled = gitLogLimit >= 500;
-      if (gitLogLimit < 500) {
-        more.addEventListener('click', () => loadGraph(null, undefined, true));
-      }
-      graphBodyEl.appendChild(more);
-    }
-  }
-
-  // ---------- composer metadata and actions ----------
 
   function modeLabel(mode) {
     const m = String(mode || '').toLowerCase();
@@ -3175,15 +1793,6 @@ promptForm.classList.remove('hidden');
 
   // ---------- workspace layout sizes ----------
 
-  function loadLayout() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(layoutKey));
-      return saved && typeof saved === 'object' ? saved : {};
-    } catch (e) {
-      return {};
-    }
-  }
-
   function loadStoredBool(key) {
     try { return localStorage.getItem(key) === '1'; } catch (e) { return false; }
   }
@@ -3232,135 +1841,7 @@ promptForm.classList.remove('hidden');
     scheduleFit(0);
   }
 
-  function saveLayout() {
-    try {
-      localStorage.setItem(layoutKey, JSON.stringify(layout));
-    } catch (e) { /* storage unavailable: sizes last for this page only */ }
-  }
-
-  function clampRPSize(width) {
-    const stageW = stageEl ? stageEl.clientWidth : window.innerWidth;
-    const max = Math.max(320, stageW - 360);
-    return Math.max(320, Math.min(width, max));
-  }
-
-  function clampDockSize(height) {
-    return Math.max(140, Math.min(height, Math.floor(window.innerHeight * 0.72)));
-  }
-
-  function applyLayoutSizes() {
-    if (window.innerWidth > 1023 && layout.rpWidth) {
-      const w = clampRPSize(layout.rpWidth);
-      rightPanel.style.flexBasis = w + 'px';
-      rightPanel.style.width = w + 'px';
-    } else if (window.innerWidth > 1023) {
-      rightPanel.style.flexBasis = '';
-      rightPanel.style.width = '';
-    }
-    if (window.innerWidth > 719 && layout.dockHeight) {
-      const h = clampDockSize(layout.dockHeight);
-      terminalPane.style.flexBasis = h + 'px';
-      terminalPane.style.height = h + 'px';
-    } else if (window.innerWidth > 719) {
-      terminalPane.style.flexBasis = '';
-      terminalPane.style.height = '';
-    } else {
-      // The phone layout makes the terminal full-screen; inline sizes would
-      // override that media rule.
-      terminalPane.style.flexBasis = '';
-      terminalPane.style.height = '';
-    }
-  }
-
-  function applyLayout() {
-    if (!rightPanel || !terminalPane) return;
-    applyLayoutSizes();
-    if (window.innerWidth <= 1023) {
-      rightPanel.style.flexBasis = '';
-      rightPanel.style.width = '';
-    }
-    scheduleFit(0);
-  }
-
-  function startSplitterDrag(kind, ev) {
-    if (ev.button !== undefined && ev.button !== 0) return;
-    ev.preventDefault();
-    const isRP = kind === 'rp';
-    const stageRight = stageEl ? stageEl.getBoundingClientRect().right : window.innerWidth;
-    const dockBottom = terminalPane.getBoundingClientRect().bottom;
-    document.body.classList.add('resizing', isRP ? 'resizing-rp' : 'resizing-dock');
-    const move = (e) => {
-      if (isRP) {
-        layout.rpWidth = clampRPSize(stageRight - e.clientX - 5);
-      } else {
-        layout.dockHeight = clampDockSize(dockBottom - e.clientY - 4);
-      }
-      applyLayoutSizes();
-      scheduleFit(120);
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      document.body.classList.remove('resizing', 'resizing-rp', 'resizing-dock');
-      saveLayout();
-      scheduleFit(0);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up, { once: true });
-  }
-
-  if (rpSplitter) {
-    rpSplitter.addEventListener('pointerdown', (ev) => startSplitterDrag('rp', ev));
-    rpSplitter.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
-      ev.preventDefault();
-      const current = rightPanel.getBoundingClientRect().width;
-      layout.rpWidth = clampRPSize(current + (ev.key === 'ArrowLeft' ? 24 : -24));
-      applyLayoutSizes();
-      saveLayout();
-      scheduleFit(0);
-    });
-    rpSplitter.addEventListener('dblclick', () => {
-      delete layout.rpWidth;
-      saveLayout();
-      applyLayout();
-    });
-  }
-  if (dockSplitter) {
-    dockSplitter.addEventListener('pointerdown', (ev) => startSplitterDrag('dock', ev));
-    dockSplitter.addEventListener('keydown', (ev) => {
-      if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
-      ev.preventDefault();
-      const current = terminalPane.getBoundingClientRect().height;
-      layout.dockHeight = clampDockSize(current + (ev.key === 'ArrowUp' ? 24 : -24));
-      applyLayoutSizes();
-      saveLayout();
-      scheduleFit(0);
-    });
-    dockSplitter.addEventListener('dblclick', () => {
-      delete layout.dockHeight;
-      saveLayout();
-      applyLayout();
-    });
-  }
-
-  // ---------- right panel controls ----------
-
-  if (rpRefresh) rpRefresh.addEventListener('click', () => loadGitStatus());
-  if (rpFilesRefresh) rpFilesRefresh.addEventListener('click', () => loadFiles());
-  if (rpGraphRefresh) rpGraphRefresh.addEventListener('click', () => loadGraph(null, undefined, false));
-  if (changesFilter) {
-    changesFilter.addEventListener('input', () => {
-      changesQuery = changesFilter.value;
-      renderChanges();
-    });
-  }
-  if (filesFilter) {
-    filesFilter.addEventListener('input', () => {
-      filesQuery = filesFilter.value;
-      renderFiles();
-    });
-  }
+  // ---------- composer chips ----------
 
   if (chipMode) {
     chipMode.addEventListener('click', (ev) => {
@@ -3464,13 +1945,13 @@ promptForm.classList.remove('hidden');
       // The Transcript is written asynchronously; catch it after the TUI has
       // echoed the prompt and the model has started answering.
       setTimeout(() => {
-        if (currentId === id && !timelineOlderLoaded) loadTimeline(false);
+        if (currentId === id) refreshComposerFromServer(id);
       }, 800);
       setTimeout(() => {
-        if (currentId === id && !timelineOlderLoaded) loadTimeline(false);
+        if (currentId === id) refreshComposerFromServer(id);
       }, 2400);
       // Claude usually starts editing files after the first tool call; this
-      // makes the changes panel catch up without waiting for the poll tick.
+      // makes the composer footer catch up without waiting for the poll tick.
       setTimeout(() => {
         if (currentId === id) loadGitStatus(id);
       }, 3500);
@@ -3501,6 +1982,21 @@ promptForm.classList.remove('hidden');
     return termAdapter;
   }
 
+  // terminalVisible gates fit/scroll work while the empty state is showing or
+  // the Session view is hidden.
+  function terminalVisible() {
+    return !stageEl.classList.contains('hidden') && !sessionView.classList.contains('hidden');
+  }
+
+  function focusTerminal() {
+    ensureTerm();
+    doFit();
+    if (termAdapter) {
+      termAdapter.scrollToBottom();
+      termAdapter.focus();
+    }
+  }
+
   function bufferBytes(bytes) {
     pendingBytes.push(bytes);
     pendingBytesSize += bytes.length;
@@ -3524,7 +2020,7 @@ promptForm.classList.remove('hidden');
 
   function doFit() {
     fitTimer = null;
-    if (!termAdapter || !terminalOpen) return;
+    if (!termAdapter || !terminalVisible()) return;
     const size = termAdapter.fit();
     if (!size) return;
     if (size.cols !== lastCols || size.rows !== lastRows) {
@@ -3643,7 +2139,7 @@ promptForm.classList.remove('hidden');
       if (socket !== ws) return;
       reconnectAttempt = 0;
       setConn('已连接', 'ok');
-      if (terminalOpen) doFit();
+      if (terminalVisible()) doFit();
     };
 
     ws.onmessage = (ev) => {
@@ -3706,7 +2202,7 @@ promptForm.classList.remove('hidden');
           termAdapter.feed(bytes);
           pendingBytes = [];
           pendingBytesSize = 0;
-          if (terminalOpen) termAdapter.scrollToBottom();
+          if (terminalVisible()) termAdapter.scrollToBottom();
         } else {
           pendingBytes = [bytes];
           pendingBytesSize = bytes.length;
@@ -3731,7 +2227,7 @@ promptForm.classList.remove('hidden');
         if (termAdapter) termAdapter.feed(new TextEncoder().encode('\r\n[会话已退出]\r\n'));
         setKeybarEnabled(false);
         refreshSessions();
-        if (currentId && !timelineOlderLoaded) loadTimeline(false);
+        if (currentId) refreshComposerFromServer(currentId);
         break;
       default:
         break;
@@ -3811,7 +2307,6 @@ promptForm.classList.remove('hidden');
     }
 
     if (sid === currentId) {
-      applyTimelineEvent(msg.event);
       if (msg.event && msg.event.permission_mode) {
         composerMeta.permissionMode = msg.event.permission_mode;
         updateComposerMeta();
@@ -3821,12 +2316,10 @@ promptForm.classList.remove('hidden');
         currentSession.hooksActive = true;
         updateHeader(currentSession);
       }
-      renderTimeline();
     }
 
     if (prevActivity !== (s && s.activity)) {
       renderSidebar();
-      renderOverview();
       updateDocumentTitle();
     }
   }
@@ -3857,7 +2350,6 @@ promptForm.classList.remove('hidden');
     }
     if (s) {
       renderSidebar();
-      renderOverview();
       updateDocumentTitle();
     }
   }
@@ -3883,89 +2375,8 @@ promptForm.classList.remove('hidden');
     }
     if (s) {
       renderSidebar();
-      renderOverview();
       updateDocumentTitle();
     }
-  }
-
-  // applyTimelineEvent mirrors a hook event into the live Timeline. It runs
-  // before the Transcript poll so tool calls appear as they happen.
-  function applyTimelineEvent(ev) {
-    switch (ev.hook_event_name) {
-      case 'PreToolUse':
-        upsertLiveTool(ev, 'running', '', false);
-        break;
-      case 'PostToolUse':
-        upsertLiveTool(ev, 'ok', hookResultText(ev), false);
-        break;
-      case 'PostToolUseFailure':
-        upsertLiveTool(ev, 'error', hookResultText(ev), false);
-        break;
-      case 'UserPromptSubmit':
-        if ((ev.prompt || '').trim()) {
-          liveItems.push({
-            kind: 'message',
-            role: 'user',
-            text: ev.prompt,
-            offset: nextLiveOffset(),
-            timestamp: new Date().toISOString()
-          });
-        }
-        break;
-      case 'SessionEnd': {
-        let text = '会话已结束';
-        if (ev.reason) text += '（' + ev.reason + '）';
-        liveItems.push({
-          kind: 'notice',
-          level: 'info',
-          text: text,
-          offset: nextLiveOffset(),
-          timestamp: new Date().toISOString()
-        });
-        break;
-      }
-      default:
-        break;
-    }
-    liveItems = mergeLiveLists(liveItems, []);
-  }
-
-  function upsertLiveTool(ev, status, result, truncated) {
-    const id = ev.tool_use_id || '';
-    const input = ev.tool_input && typeof ev.tool_input === 'object' ? ev.tool_input : null;
-    if (id) {
-      for (const item of liveItems) {
-        if (item.kind === 'tool' && item.id === id) {
-          if (ev.tool_name) item.name = ev.tool_name;
-          if (input) item.input = input;
-          if (statusRank(status) >= statusRank(item.status)) {
-            item.status = status;
-            if (result) item.result = result;
-            if (truncated) item.truncated = true;
-          }
-          return;
-        }
-      }
-      for (const item of timelineItems) {
-        if (item.kind === 'tool' && item.id === id) {
-          Object.assign(item, mergeToolItem(item, {
-            status, result, input, name: ev.tool_name, truncated
-          }));
-          return;
-        }
-      }
-    }
-    liveItems.push({
-      id: id,
-      kind: 'tool',
-      name: ev.tool_name || '工具',
-      input: input || {},
-      result: result || '',
-      status: status,
-      truncated: !!truncated,
-      offset: nextLiveOffset(),
-      timestamp: new Date().toISOString()
-    });
   }
 
   // ---------- appearance ----------
@@ -4054,12 +2465,11 @@ promptForm.classList.remove('hidden');
   if ('visualViewport' in window) {
     window.visualViewport.addEventListener('resize', () => {
       scheduleFit(100);
-      if (terminalOpen && termAdapter) termAdapter.scrollToBottom();
+      if (terminalVisible() && termAdapter) termAdapter.scrollToBottom();
     });
   }
 
   window.addEventListener('resize', () => {
-    applyLayout();
     applySidebarVisibility();
     scheduleFit(150);
     if (window.innerWidth > 720) closeDrawer();
@@ -4075,6 +2485,6 @@ promptForm.classList.remove('hidden');
 
   applyAppearance();
   applySidebarVisibility();
-  showOverview();
+  showEmptyState();
   boot();
 })();

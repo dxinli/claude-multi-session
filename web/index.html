@@ -68,21 +68,6 @@
             <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
           </svg>
         </button>
-        <button id="btn-panel" class="icon-btn" type="button" title="显示/隐藏右栏" aria-label="显示/隐藏右栏" aria-pressed="true">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
-               stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-            <path d="M15 4v16"></path>
-          </svg>
-        </button>
-        <button id="btn-terminal" class="icon-btn terminal-toggle hidden" type="button" title="终端" aria-label="打开终端" aria-pressed="false">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
-               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-            <path d="M7 9l3 3-3 3"></path>
-            <path d="M13 15h4"></path>
-          </svg>
-        </button>
       </div>
     </header>
 
@@ -93,17 +78,6 @@
           <span id="conn" class="conn" title="">未连接</span>
           <button id="btn-close-sidebar" class="icon-only drawer-close" title="收起列表" aria-label="收起会话列表">✕</button>
         </div>
-
-        <button id="btn-focus" class="side-focus" type="button">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
-               stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="7"></circle>
-            <circle cx="12" cy="12" r="2"></circle>
-            <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
-          </svg>
-          <span>Focus</span>
-          <span id="focus-count" class="focus-count hidden">0</span>
-        </button>
 
         <div class="side-proj-head">
           <span>Projects</span>
@@ -126,6 +100,16 @@
 
         <p id="session-error" class="error list-error"></p>
         <nav id="session-groups" class="session-groups" aria-label="会话列表"></nav>
+
+        <section id="closed-section" class="closed-section hidden">
+          <button id="closed-toggle" class="closed-head" type="button" aria-expanded="false">
+            <span>最近关闭</span>
+            <span id="closed-count" class="group-count">0</span>
+            <span id="closed-chevron" class="cwd-chevron">›</span>
+          </button>
+          <div id="closed-list" class="closed-list hidden"></div>
+        </section>
+
         <footer class="sidebar-foot">
           <button id="btn-side-settings" class="side-settings" type="button">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
@@ -140,72 +124,21 @@
       </aside>
 
       <main class="main">
-        <!-- Empty selection: overview / focus. -->
-        <section id="overview" class="overview">
-          <div class="overview-head">
-            <div>
-              <h2>总览</h2>
-              <p id="overview-count" class="overview-count">还没有会话</p>
-            </div>
-            <div class="overview-head-actions">
-              <p class="overview-hint">选择会话查看时间线；需要输入时使用底部的输入框。</p>
-              <button id="btn-overview-new" class="primary" type="button">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
-                     stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14"></path>
-                </svg>
-                新建会话
-              </button>
-            </div>
-          </div>
-
-          <div class="overview-groups">
-            <section class="overview-group">
-              <header class="group-head">
-                <h3>需要你</h3>
-                <span id="overview-needs-count" class="group-count">0</span>
-              </header>
-              <div id="overview-needs" class="overview-cards"></div>
-            </section>
-            <section class="overview-group">
-              <header class="group-head">
-                <h3>运行中</h3>
-                <span id="overview-running-count" class="group-count">0</span>
-              </header>
-              <div id="overview-running" class="overview-cards"></div>
-            </section>
-            <section class="overview-group">
-              <header class="group-head">
-                <h3>最近结束</h3>
-                <span id="overview-recent-count" class="group-count">0</span>
-              </header>
-              <div id="overview-recent" class="overview-cards"></div>
-            </section>
-            <section class="overview-group">
-              <header class="group-head">
-                <h3>最近关闭</h3>
-                <span id="overview-closed-count" class="group-count">0</span>
-              </header>
-              <div id="overview-closed" class="overview-cards"></div>
-            </section>
+        <section id="empty-state" class="empty-state">
+          <div class="empty-inner">
+            <h2>claude-multi-session</h2>
+            <p>选择左侧会话进入 Claude 终端；需要新会话时点击标题栏 +。</p>
+            <button id="btn-empty-new" class="primary" type="button">新建会话</button>
           </div>
         </section>
 
-        <!-- Selected session: chat in the middle, changes/files/graph aside. -->
         <div id="stage" class="stage hidden">
           <section id="session-view" class="session-view">
             <header class="chat-head">
-              <button id="btn-back" class="icon back hidden" title="返回总览" aria-label="返回总览">
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
-                     stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M19 12H5"></path>
-                  <path d="M12 19l-7-7 7-7"></path>
-                </svg>
-              </button>
               <span id="chat-avatar" class="proj-avatar">M</span>
               <div class="chat-title">
                 <div class="chat-title-row">
-                  <h1 id="title" class="title">总览</h1>
+                  <h1 id="title" class="title">会话</h1>
                   <span id="badge" class="badge hidden"></span>
                 </div>
                 <span id="subtitle" class="subtitle"></span>
@@ -225,19 +158,46 @@
               </div>
             </header>
 
+            <section id="terminal-pane" class="terminal-main" aria-label="终端">
+              <div class="term-tabs">
+                <span class="dock-label">claude</span>
+                <span class="rp-spacer"></span>
+                <div class="pane-search">
+                  <input id="term-search" type="search" placeholder="搜索终端输出" aria-label="搜索终端输出">
+                  <button id="term-search-prev" type="button" class="mini" title="上一个">↑</button>
+                  <button id="term-search-next" type="button" class="mini" title="下一个">↓</button>
+                </div>
+              </div>
+              <div id="terminal" class="terminal"></div>
+              <div id="keybar" class="keybar" aria-label="屏幕按键栏">
+                <div class="keyrow">
+                  <button type="button" data-key="esc" title="Escape">Esc</button>
+                  <button type="button" data-key="tab" title="Tab">Tab</button>
+                  <button type="button" data-key="shift-tab" title="Shift+Tab">⇧Tab</button>
+                  <button type="button" id="key-ctrl" class="latch" aria-pressed="false" title="按住 Ctrl 再按字符">Ctrl</button>
+                  <button type="button" data-key="left" aria-label="左方向键">←</button>
+                  <button type="button" data-key="up" aria-label="上方向键">↑</button>
+                  <button type="button" data-key="down" aria-label="下方向键">↓</button>
+                  <button type="button" data-key="right" aria-label="右方向键">→</button>
+                </div>
+                <div class="keyrow">
+                  <button type="button" data-key="enter" title="Enter">Enter</button>
+                  <button type="button" data-key="ctrl-c" title="Ctrl+C">Ctrl-C</button>
+                  <button type="button" data-key="ctrl-d" title="Ctrl+D">Ctrl-D</button>
+                  <button type="button" data-key="ctrl-l" title="Ctrl+L">Ctrl-L</button>
+                  <button type="button" data-key="ctrl-r" title="Ctrl+R">Ctrl-R</button>
+                  <button type="button" data-key="ctrl-u" title="Ctrl+U">Ctrl-U</button>
+                  <button type="button" data-key="ctrl-a" title="Ctrl+A">Ctrl-A</button>
+                  <button type="button" data-key="ctrl-e" title="Ctrl+E">Ctrl-E</button>
+                </div>
+              </div>
+            </section>
+
             <p id="hooks-hint" class="hooks-hint hidden"></p>
             <section id="permission-shelf" class="permission-shelf hidden" aria-label="权限请求">
               <div id="permission-cards" class="permission-cards"></div>
               <p id="permission-note" class="permission-note hidden" role="status"></p>
             </section>
-
-            <div id="timeline" class="timeline">
-              <div class="timeline-head">
-                <button id="timeline-more" type="button" class="ghost hidden">加载更早</button>
-                <p id="timeline-status" class="timeline-status hidden"></p>
-              </div>
-              <div id="timeline-items" class="timeline-items"></div>
-            </div>
 
             <form id="prompt-form" class="composer">
               <div id="command-pop" class="command-pop hidden" role="listbox" aria-label="命令补全">
@@ -270,122 +230,7 @@
               </div>
             </form>
           </section>
-
-          <div id="rp-splitter" class="splitter rp-splitter" role="separator"
-               aria-orientation="vertical" aria-label="调整右栏宽度" tabindex="0"></div>
-
-          <aside id="right-panel" class="right-panel" aria-label="文件与变更">
-            <div class="rp-tabs" role="tablist" aria-label="右栏">
-              <button type="button" class="rp-tab active" data-rp="changes" role="tab" aria-selected="true">changes <span id="rp-changes-count" class="rp-count">0</span></button>
-              <button type="button" class="rp-tab" data-rp="files" role="tab" aria-selected="false">files</button>
-              <button type="button" class="rp-tab" data-rp="graph" role="tab" aria-selected="false">graph</button>
-              <span class="rp-spacer"></span>
-              <button id="btn-panel-close" class="icon-only" type="button" title="收起右栏" aria-label="收起右栏">✕</button>
-            </div>
-
-            <div id="rp-changes" class="rp-view">
-              <div class="rp-bar">
-                <span class="rp-title">Changes</span>
-                <span id="rp-changes-stat" class="rp-stat"></span>
-                <span class="rp-spacer"></span>
-                <span class="rp-hint">只读</span>
-                <button id="rp-refresh" type="button" class="icon-only" title="刷新">↻</button>
-              </div>
-              <div class="changes-split">
-                <div class="changes-list">
-                  <div class="rp-filter">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="M16 16l4 4"></path></svg>
-                    <input id="changes-filter" type="search" placeholder="Filter files" aria-label="过滤变更文件">
-                  </div>
-                  <div id="changes-files" class="changes-files"></div>
-                </div>
-                <div class="diff-pane">
-                  <div id="diff-head" class="diff-head"><span class="rp-hint">选择左侧文件查看 diff</span></div>
-                  <pre id="diff-code" class="diff-code"><code></code></pre>
-                </div>
-              </div>
-            </div>
-
-            <div id="rp-files" class="rp-view hidden">
-              <div class="rp-bar">
-                <span class="rp-title">Files</span>
-                <span class="rp-spacer"></span>
-                <button id="rp-files-refresh" type="button" class="icon-only" title="刷新">↻</button>
-              </div>
-              <div class="files-split">
-                <div class="file-tree">
-                  <div class="rp-filter">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="6"></circle><path d="M16 16l4 4"></path></svg>
-                    <input id="files-filter" type="search" placeholder="Filter files" aria-label="过滤文件">
-                  </div>
-                  <div id="file-tree" class="file-tree-body"></div>
-                </div>
-                <div class="editor-pane">
-                  <div class="editor-tabs"><span id="editor-tab" class="editor-tab active">未选择文件</span></div>
-                  <div class="editor-head">
-                    <span id="editor-crumb" class="crumb"></span>
-                    <span class="rp-spacer"></span>
-                    <span class="rp-hint">只读</span>
-                  </div>
-                  <pre id="editor-code" class="editor-code"><code></code></pre>
-                </div>
-              </div>
-            </div>
-
-            <div id="rp-graph" class="rp-view hidden">
-              <div class="rp-bar">
-                <span class="rp-title">Graph</span>
-                <span id="graph-stat" class="rp-stat"></span>
-                <span class="rp-spacer"></span>
-                <button id="rp-graph-refresh" type="button" class="icon-only" title="刷新">↻</button>
-              </div>
-              <div id="graph-body" class="graph-body"></div>
-            </div>
-          </aside>
         </div>
-
-        <!-- Terminal dock: spans the chat and the right panel. -->
-        <section id="terminal-pane" class="terminal-dock hidden" aria-label="终端">
-          <div id="dock-splitter" class="splitter dock-splitter" role="separator"
-               aria-orientation="horizontal" aria-label="调整终端高度" tabindex="0"></div>
-          <header class="dock-head">
-            <span class="dock-label">terminal</span>
-            <span class="rp-spacer"></span>
-            <button id="btn-terminal-close" type="button" class="icon-only" title="收起终端" aria-label="收起终端">✕</button>
-          </header>
-          <div class="term-tabs">
-            <button type="button" class="term-tab active">Terminal 1</button>
-            <span class="rp-spacer"></span>
-            <div class="pane-search">
-              <input id="term-search" type="search" placeholder="搜索终端输出" aria-label="搜索终端输出">
-              <button id="term-search-prev" type="button" class="mini" title="上一个">↑</button>
-              <button id="term-search-next" type="button" class="mini" title="下一个">↓</button>
-            </div>
-          </div>
-          <div id="terminal" class="terminal"></div>
-          <div id="keybar" class="keybar" aria-label="屏幕按键栏">
-            <div class="keyrow">
-              <button type="button" data-key="esc" title="Escape">Esc</button>
-              <button type="button" data-key="tab" title="Tab">Tab</button>
-              <button type="button" data-key="shift-tab" title="Shift+Tab">⇧Tab</button>
-              <button type="button" id="key-ctrl" class="latch" aria-pressed="false" title="按住 Ctrl 再按字符">Ctrl</button>
-              <button type="button" data-key="left" aria-label="左方向键">←</button>
-              <button type="button" data-key="up" aria-label="上方向键">↑</button>
-              <button type="button" data-key="down" aria-label="下方向键">↓</button>
-              <button type="button" data-key="right" aria-label="右方向键">→</button>
-            </div>
-            <div class="keyrow">
-              <button type="button" data-key="enter" title="Enter">Enter</button>
-              <button type="button" data-key="ctrl-c" title="Ctrl+C">Ctrl-C</button>
-              <button type="button" data-key="ctrl-d" title="Ctrl+D">Ctrl-D</button>
-              <button type="button" data-key="ctrl-l" title="Ctrl+L">Ctrl-L</button>
-              <button type="button" data-key="ctrl-r" title="Ctrl+R">Ctrl-R</button>
-              <button type="button" data-key="ctrl-u" title="Ctrl+U">Ctrl-U</button>
-              <button type="button" data-key="ctrl-a" title="Ctrl+A">Ctrl-A</button>
-              <button type="button" data-key="ctrl-e" title="Ctrl+E">Ctrl-E</button>
-            </div>
-          </div>
-        </section>
       </main>
     </div>
 
@@ -496,8 +341,6 @@
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/addon-fit/addon-fit.js"></script>
   <script src="vendor/addon-search/addon-search.js"></script>
-  <script src="vendor/marked/marked.min.js"></script>
-  <script src="vendor/purify/purify.min.js"></script>
   <script src="terminal.js"></script>
   <script src="app.js"></script>
 </body>
