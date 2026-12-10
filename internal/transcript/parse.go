@@ -210,6 +210,12 @@ func readEvents(r io.Reader) ([]parsedEvent, fileMeta) {
 				if ev.ContextTokens > 0 {
 					meta.contextTokens = ev.ContextTokens
 				}
+				// A /clear may stay in the same transcript (same Session ID).
+				// The cleared conversation's usage is not the current context;
+				// the next assistant turn writes the new value.
+				if isClearCommand(ev) {
+					meta.contextTokens = 0
+				}
 			}
 		}
 		offset += int64(len(chunk))
@@ -218,6 +224,18 @@ func readEvents(r io.Reader) ([]parsedEvent, fileMeta) {
 		}
 	}
 	return events, meta
+}
+
+// isClearCommand reports whether the event is Claude Code's /clear command.
+// Depending on the CLI version /clear keeps the Session ID and appends the
+// command to the same transcript, so the previous turn's usage must not be
+// mistaken for the new context.
+func isClearCommand(ev parsedEvent) bool {
+	if ev.Type != "user" {
+		return false
+	}
+	text := strings.TrimSpace(ev.Text)
+	return text == "/clear" || strings.Contains(text, "<command-name>/clear</command-name>")
 }
 
 func parseEvent(offset int64, env envelope) parsedEvent {

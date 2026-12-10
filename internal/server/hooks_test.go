@@ -110,6 +110,81 @@ func TestHookEndpointRejectsBadRequests(t *testing.T) {
 	}
 }
 
+// TestSessionStartClearRebindsClaudeSession checks the /clear path: the CLI
+// continues under a new Claude Session ID without restarting the pane, so the
+// managed Session must adopt it and persist it. Timeline then reads the new
+// transcript instead of the cleared one.
+func TestSessionStartClearRebindsClaudeSession(t *testing.T) {
+	env := newTestEnv(t)
+	sess := createHookSession(t, env)
+	old := sess.Meta().ClaudeSessionID
+	path := hookPath(sess)
+	const fresh = "22222222-2222-4222-8222-222222222222"
+
+	post := func(t *testing.T, source string) {
+		t.Helper()
+		body := hookBody(t, map[string]any{
+			"hook_event_name": "SessionStart",
+			"source":          source,
+			"session_id":      fresh,
+		})
+		resp, data := env.req(t, http.MethodPost, path, body)
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("SessionStart(%s) = %d (%s), want 204", source, resp.StatusCode, data)
+		}
+	}
+
+	// Other SessionStart sources (startup, compact) keep the conversation.
+	for _, source := range []string{"startup", "compact"} {
+		post(t, source)
+		if got := sess.Meta().ClaudeSessionID; got != old {
+			t.Fatalf("SessionStart(%s) rebinding ID from %q to %q, want unchanged", source, old, got)
+		}
+	}
+
+	post(t, "clear")
+	if got := sess.Meta().ClaudeSessionID; got != fresh {
+		t.Fatalf("after /clear Claude Session ID = %q, want %q", got, fresh)
+	}
+
+	// sessions.json must carry the new ID, so a restart or service reload
+	// resumes the conversation the user is in.
+	raw, err := os.ReadFile(filepath.Join(env.cfg.StateDir, "sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metas []session.Meta
+	if err := json.Unmarshal(raw, &metas); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range metas {
+		if m.ID == sess.Meta().ID {
+			found = true
+			if m.ClaudeSessionID != fresh {
+				t.Fatalf("persisted Claude Session ID = %q, want %q", m.ClaudeSessionID, fresh)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Session missing from sessions.json")
+	}
+
+	// The Timeline now names the new conversation. It has no file yet, which is
+	// the normal pending state after /clear, not the old page.
+	resp, data := env.req(t, http.MethodGet, "/api/sessions/"+sess.Meta().ID+"/timeline", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeline = %d (%s)", resp.StatusCode, data)
+	}
+	var tl transcript.Timeline
+	if err := json.Unmarshal(data, &tl); err != nil {
+		t.Fatal(err)
+	}
+	if tl.SessionID != fresh || !tl.Pending {
+		t.Fatalf("timeline session = %q pending=%v, want %q pending", tl.SessionID, tl.Pending, fresh)
+	}
+}
+
 // TestHookEndpointDrivesActivityAndLiveTimeline walks the realtime events the
 // page renders: a prompt, a running tool, its result, failures, completion and
 // the end notice.

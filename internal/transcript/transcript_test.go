@@ -589,6 +589,39 @@ func TestReadReportsComposerMetadata(t *testing.T) {
 	}
 }
 
+// TestReadResetsContextTokensAfterClear covers the CLI version that keeps the
+// Session ID and transcript: the cleared turn's usage must not stay in the
+// Composer meter, and the first assistant turn of the new conversation wins
+// once it is written.
+func TestReadResetsContextTokensAfterClear(t *testing.T) {
+	assistant := func(tokens int) string {
+		return fmt.Sprintf(`{"type":"assistant","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":%d}}}`, tokens)
+	}
+	const clear = `{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n            <command-message>clear</command-message>"}}`
+	cases := []struct {
+		name  string
+		lines []string
+		want  int
+	}{
+		{"clear after a turn", []string{assistant(420), clear}, 0},
+		{"turn after clear", []string{assistant(420), clear, assistant(30)}, 30},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "clear.jsonl")
+		if err := os.WriteFile(path, []byte(strings.Join(c.lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tl, err := Read(path, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tl.ContextTokens != c.want {
+			t.Errorf("%s: contextTokens = %d, want %d", c.name, tl.ContextTokens, c.want)
+		}
+	}
+}
+
 // TestContextWindowFallsBackToModel checks that a recognizable Claude model
 // without the beta gets 200k, while an unknown third-party model reports 0 so
 // the page does not invent a percentage.

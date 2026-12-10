@@ -431,6 +431,18 @@ func (s *Server) handleHook(w http.ResponseWriter, r *http.Request) {
 		// their hooks fail open before ApplyHook sets 完成.
 		s.permissions.cancelSession(sess.Meta().ID)
 	}
+	// /clear makes Claude Code continue under a new Session ID and transcript
+	// while this pane, hook endpoint and token stay the same. Adopt the new ID
+	// so Timeline, the context meter and a later resume follow the conversation
+	// the user is actually in instead of the one that was cleared.
+	if ev.Kind == "SessionStart" && ev.Source == "clear" && ev.SessionID != "" {
+		if old := sess.Meta().ClaudeSessionID; ev.SessionID != old {
+			if err := s.mgr.RebindClaudeSession(sess.Meta().ID, ev.SessionID); err != nil {
+				s.log.Warn("重绑 /clear 后的 Claude Session ID 失败",
+					"session", sess.Meta().ID, "claudeSession", ev.SessionID, "err", err)
+			}
+		}
+	}
 	activity := sess.ApplyHook(ev)
 	s.broadcastHook(r.PathValue("session"), ev, activity)
 	w.WriteHeader(http.StatusNoContent)

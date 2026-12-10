@@ -47,6 +47,10 @@ var ErrNoConversation = errors.New("该会话是收养的，没有可恢复的�
 // would corrupt its append log.
 var ErrClaudeSessionInUse = errors.New("该 Claude Session 已被其他会话使用")
 
+// ErrInvalidClaudeSessionID means a SessionStart hook reported a value that is
+// not a Claude Session ID. The Session keeps its previous conversation.
+var ErrInvalidClaudeSessionID = errors.New("Claude Session ID 格式无效")
+
 // Options configure a Manager. Tests supply a PaneCommand that runs a stub
 // program instead of claude.
 type Options struct {
@@ -420,6 +424,31 @@ func (m *Manager) Restart(ctx context.Context, id string, resume bool) error {
 	m.mu.Lock()
 	m.persistLocked()
 	m.mu.Unlock()
+	return nil
+}
+
+// RebindClaudeSession adopts the conversation a running Session now belongs to.
+// Claude Code's /clear continues in a new Session ID and transcript without
+// restarting the process, so the hook endpoint still names this managed
+// Session. Persisting the new ID makes Timeline read the new transcript and
+// keeps a later resume on the conversation the user is actually in.
+func (m *Manager) RebindClaudeSession(id, claudeSessionID string) error {
+	if !claudeSessionIDPattern.MatchString(claudeSessionID) {
+		return ErrInvalidClaudeSessionID
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[id]
+	if !ok {
+		return ErrNotFound
+	}
+	for _, other := range m.sessions {
+		if other != s && other.Meta().ClaudeSessionID == claudeSessionID {
+			return ErrClaudeSessionInUse
+		}
+	}
+	s.rebindClaudeSession(claudeSessionID)
+	m.persistLocked()
 	return nil
 }
 
