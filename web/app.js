@@ -1037,6 +1037,9 @@
       }
     }
     if (ev.key !== 'Escape') return;
+    // The terminal owns Escape: clearing the selection from under a focused
+    // TUI would be a surprising way to lose the session view.
+    if (document.activeElement && document.activeElement.closest('#terminal')) return;
     if (chipMenu) {
       closeChipMenu();
       return;
