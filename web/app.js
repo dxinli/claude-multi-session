@@ -790,8 +790,29 @@
     }
   }
 
+  // The same composer element serves both views; only its wording and the
+  // Claude-only controls (hidden by .terminal-mode in style.css) change.
+  const COMPOSER_TEXT = {
+    managed: {
+      placeholder: 'Ask Claude…（Enter 发送，Shift+Enter 换行，/ 查看命令）',
+      label: 'Prompt（Enter 发送，Shift+Enter 换行，/ 查看命令）'
+    },
+    terminal: {
+      placeholder: '输入命令…（Enter 发送，Shift+Enter 换行）',
+      label: '命令输入（Enter 发送，Shift+Enter 换行）'
+    }
+  };
+
+  function setComposerMode(kind) {
+    const text = COMPOSER_TEXT[kind] || COMPOSER_TEXT.managed;
+    promptInput.placeholder = text.placeholder;
+    promptInput.title = text.placeholder;
+    promptInput.setAttribute('aria-label', text.label);
+  }
+
   function updateHeader(s) {
     sessionView.classList.remove('terminal-mode');
+    setComposerMode('managed');
     btnCloseTerminal.classList.add('hidden');
     terminalLabel.textContent = 'claude';
     titleEl.textContent = s.name;
@@ -809,6 +830,7 @@
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || !!s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
     promptForm.classList.remove('hidden');
+    updateSendState();
     renderHooksHint(s);
     renderPermissions();
     updateDocumentTitle();
@@ -836,12 +858,14 @@
 
   // ---------- views ----------
 
+  // Drafts are keyed by currentKey ('m:<id>' for a Session, 't:<id>' for a
+  // Shell Terminal), so the one composer keeps a separate draft for each view.
   function saveDraft() {
-    if (currentId) drafts.set(currentId, promptInput.value);
+    if (currentKey) drafts.set(currentKey, promptInput.value);
   }
 
-  function restoreDraft(id) {
-    promptInput.value = drafts.get(id) || '';
+  function restoreDraft(key) {
+    promptInput.value = drafts.get(key) || '';
     autoGrowPrompt();
   }
 
@@ -897,8 +921,8 @@
 
   function selectSession(s) {
     if (!s) return;
-    if (currentKind === 'managed' && currentId && currentId !== s.id) saveDraft();
     const changed = currentKind !== 'managed' || currentId !== s.id;
+    if (changed) saveDraft();
     currentKind = 'managed';
     currentKey = managedKey(s);
     currentId = s.id;
@@ -906,7 +930,7 @@
     currentTerminal = null;
     if (changed) {
       resetSessionState();
-      restoreDraft(s.id);
+      restoreDraft(currentKey);
     }
     emptyStateEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
@@ -928,17 +952,21 @@
   }
 
   // selectTerminal shows a plain shell. It reuses the same xterm adapter and
-  // Attach protocol as a Session but hides the composer and permission shelf.
+  // Attach protocol as a Session; its composer is reduced to plain text (see
+  // .terminal-mode in style.css) and the permission shelf is hidden.
   function selectTerminal(t) {
     if (!t) return;
-    if (currentKind === 'managed' && currentId) saveDraft();
     const changed = currentKind !== 'terminal' || !currentTerminal || currentTerminal.id !== t.id;
+    if (changed) saveDraft();
     currentKind = 'terminal';
     currentKey = 't:' + t.id;
     currentId = null;
     currentSession = null;
     currentTerminal = t;
-    if (changed) resetSessionState();
+    if (changed) {
+      resetSessionState();
+      restoreDraft(currentKey);
+    }
     emptyStateEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
     sessionView.classList.remove('hidden');
@@ -949,7 +977,12 @@
     ensureTerm();
     setKeybarEnabled(t.state !== 'exited');
     connect('terminal', t.id);
-    requestAnimationFrame(focusTerminal);
+    // The composer is the natural input for a shell; clicking the terminal
+    // still hands the keyboard back to the raw grid.
+    requestAnimationFrame(() => {
+      focusTerminal();
+      promptInput.focus();
+    });
     closeDrawer();
   }
 
@@ -964,6 +997,8 @@
     closeMenus();
     btnCloseTerminal.classList.remove('hidden');
     sessionView.classList.add('terminal-mode');
+    setComposerMode('terminal');
+    updateSendState();
     terminalLabel.textContent = 'shell';
     renderHooksHint(null);
     permissionCards = [];
@@ -1877,6 +1912,11 @@
 
   function updateCommandPopup() {
     if (!commandPop) return;
+    // Slash commands belong to the Claude TUI; a shell has no such list.
+    if (currentKind !== 'managed') {
+      hideCommandPopup();
+      return;
+    }
     const match = /^\/([^\s]*)$/.exec(promptInput.value);
     if (!match) {
       hideCommandPopup();
@@ -2046,7 +2086,11 @@
   }
 
   function updateSendState() {
-    promptSend.disabled = sendingPrompt || attachments.some((a) => a.status !== 'ready');
+    // An exited Shell Terminal has no PTY left to write to.
+    const terminalExited = currentKind === 'terminal'
+      && (!currentTerminal || currentTerminal.state === 'exited');
+    promptSend.disabled = terminalExited || sendingPrompt
+      || attachments.some((a) => a.status !== 'ready');
   }
 
   function renderAttachments() {
@@ -2184,12 +2228,14 @@
     }
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
-      sendPrompt();
+      if (currentKind === 'terminal') sendTerminalPrompt();
+      else sendPrompt();
     }
   });
   promptForm.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    sendPrompt();
+    if (currentKind === 'terminal') sendTerminalPrompt();
+    else sendPrompt();
   });
 
   btnAttach.addEventListener('click', () => imageInput.click());
@@ -2198,6 +2244,7 @@
     imageInput.value = '';
   });
   promptInput.addEventListener('paste', (ev) => {
+    if (currentKind !== 'managed') return;
     const files = Array.from((ev.clipboardData && ev.clipboardData.files) || [])
       .filter((f) => f.type.startsWith('image/'));
     if (!files.length) return;
@@ -2205,6 +2252,7 @@
     addImageFiles(files);
   });
   promptForm.addEventListener('dragover', (ev) => {
+    if (currentKind !== 'managed') return;
     const types = (ev.dataTransfer && ev.dataTransfer.types) || [];
     if (Array.from(types).indexOf('Files') < 0) return;
     ev.preventDefault();
@@ -2212,6 +2260,7 @@
   });
   promptForm.addEventListener('dragleave', () => promptForm.classList.remove('dragover'));
   promptForm.addEventListener('drop', (ev) => {
+    if (currentKind !== 'managed') return;
     const files = Array.from((ev.dataTransfer && ev.dataTransfer.files) || []);
     if (!files.length) return;
     ev.preventDefault();
@@ -2258,7 +2307,7 @@
       });
       if (currentId === id) {
         promptInput.value = '';
-        drafts.delete(id);
+        drafts.delete('m:' + id);
         autoGrowPrompt();
         clearAttachments();
       }
@@ -2282,6 +2331,36 @@
       updateSendState();
       if (currentId === id) promptInput.focus();
     }
+  }
+
+  // A Shell Terminal's composer writes straight into its Attach PTY. Newlines
+  // in a multi-line composer become separate Enters, which is what typing them
+  // one by one would do; bracketed paste is not used because a plain shell may
+  // not have enabled it.
+  function terminalPromptPayload(text) {
+    const normalized = text.replace(/\r\n/g, '\n').replace(/\n/g, '\r');
+    return normalized.endsWith('\r') ? normalized : normalized + '\r';
+  }
+
+  function sendTerminalPrompt() {
+    if (currentKind !== 'terminal' || !currentTerminal) return;
+    const text = promptInput.value;
+    if (!text.trim()) return;
+    if (currentTerminal.state === 'exited' || attachEnded) {
+      promptError.textContent = '终端已退出，无法发送';
+      return;
+    }
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      promptError.textContent = '终端未连接，请稍候重试';
+      return;
+    }
+    const key = currentKey;
+    promptError.textContent = '';
+    sendInput(terminalPromptPayload(text));
+    promptInput.value = '';
+    drafts.delete(key);
+    autoGrowPrompt();
+    promptInput.focus();
   }
 
   // ---------- terminal adapter ----------
@@ -2558,6 +2637,7 @@
           termAdapter.feed(new TextEncoder().encode('\r\n[' + (isTerminal ? '终端' : '会话') + '已退出]\r\n'));
         }
         setKeybarEnabled(false);
+        updateSendState();
         refreshSessions();
         if (currentKind === 'managed' && currentId) refreshComposerFromServer(currentId);
         break;
