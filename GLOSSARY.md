@@ -1,6 +1,6 @@
 # claude-multi-session
 
-一台机器上多个 **Session** 的管理器，可从浏览器经 **Tailscale** 访问；每个 Session 都是运行在 **tmux** 里的真实 Claude Code **TUI**，界面以 **Timeline** 为主、终端为逃生口。
+一台机器上多个 **Session** 的管理器，可从浏览器经 **Tailscale** 访问；每个 Session 都是运行在 **tmux** 里的真实 Claude Code **TUI**，选中会话后主界面就是终端，**Composer** 是它下方的增强输入区。
 
 ## 词汇
 
@@ -47,11 +47,11 @@ _避免_：自有会话、本地会话
 _避免_：jsonl、日志、历史
 
 **Timeline**（时间线）：
-一个 **Session** 的结构化视图：实时部分来自会话事件，历史与重连来自 **Transcript**；渲染为消息与 **Tool Card**，与 **Live Output** 的终端字节流是两条独立的数据路径。
+一个 **Session** 的结构化视图：实时部分来自会话事件，历史与重连来自 **Transcript**。终端优先后，页面不再渲染 Timeline；`/api/sessions/{id}/timeline` 只用于给 **Composer** 读取 `model`、`permissionMode` 与上下文用量。
 _避免_：聊天记录、对话流
 
 **Tool Card**（工具卡片）：
-**Timeline** 中一次工具调用的可折叠展示单元。
+**Timeline** 视图模型中一次工具调用的可折叠展示单元；当前页面不渲染它。
 _避免_：工具块、tool call
 
 ### 终端栈
@@ -63,6 +63,10 @@ _避免_：终端、终端模拟器、管道
 **Terminal Emulator**（终端模拟器）：
 消费 PTY master 的输出字节，解析 VT 转义序列，维护屏幕网格并绘制；同时把键盘输入编码为字节。xterm.js、Ghostty、Windows Terminal 都属于此类。
 _避免_：终端、TTY、shell
+
+**Composer**（输入区）：
+终端下方的增强输入区：格式工具、权限/模型芯片、上下文用量、斜杠命令补全与发送按钮。它经 **Attach PTY** 把文本写进 TUI，不单独保存对话；终端仍是唯一的事实来源。
+_避免_：Prompt Box、聊天输入框
 
 **Multiplexer**（复用器）：
 在程序与客户端之间插入一层：为每个 pane 管理 PTY、维护自己的屏幕网格与 scrollback、支持 detach/attach。tmux 属于此类；它自带 headless 的终端模拟，但不是像素渲染器。
