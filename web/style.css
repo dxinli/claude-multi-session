@@ -2021,3 +2021,57 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
   .terminal-main .keybar { display: flex; }
   .closed-list { max-height: 26vh; }
 }
+
+/* ---------- composer image attachments ---------- */
+
+.composer-tool-spacer { flex: 1; }
+.tool-btn.attach { color: var(--faint); }
+.tool-btn.attach:hover { color: var(--text); }
+.composer.dragover { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim); }
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 230px;
+  padding: 3px 5px 3px 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.attachment img {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  object-fit: cover;
+  border-radius: 5px;
+  background: var(--panel-2);
+}
+.attachment-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.attachment-name {
+  font-size: 11px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-state { font-size: 10px; color: var(--faint); }
+.attachment-state.error { color: var(--danger); }
+.attachment-remove {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1;
+}
+.attachment-remove:hover { background: var(--panel-2); color: var(--text); }
