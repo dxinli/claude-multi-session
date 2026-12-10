@@ -39,11 +39,12 @@
   const nmCreate = el('nm-create');
   const sessionError = el('session-error');
   const sessionGroups = el('session-groups');
-  const rpTerminalList = el('rp-terminal-list');
+  const rpTerminalTabs = el('rp-terminal-tabs');
+  const rpTerminalHost = el('rp-terminal-host');
+  const rpTerminalEmpty = el('rp-terminal-empty');
   const rpTermCount = el('rp-term-count');
   const rpNewTerminal = el('rp-new-terminal');
   const connEl = el('conn');
-  const versionSideEl = el('claude-version-side');
 
   const btnMenu = el('btn-menu');
   const btnNewTerminal = el('btn-new-terminal');
@@ -189,12 +190,25 @@
   // exited. A new selection or a restart calls connect() and clears it.
   let attachEnded = false;
   let fitTimer = null;
+  let panelFitTimer = null;
   let pollTimer = null;
   let claudePath = '';
 
   let termAdapter = null;
   let pendingBytes = [];
   let pendingBytesSize = 0;
+
+  // The right panel owns standalone shell Terminals. Sessions keep the main
+  // xterm; a selected Session's terminal never appears in this panel.
+  let rpTermId = null;
+  let rpTermAttachedId = null;
+  let rpTermAdapter = null;
+  let rpTermSocket = null;
+  let rpTermReconnectTimer = null;
+  let rpTermReconnectAttempt = 0;
+  let rpTermAttachEnded = false;
+  let rpTermLastCols = 0;
+  let rpTermLastRows = 0;
 
   // The events stream is global: it also updates status badges for Sessions
   // that are not currently open.
@@ -467,6 +481,11 @@
       closed = closedList || [];
       terminals = termList || [];
       updateCwdOptions();
+      // Render the sidebar from this first response. Without this call the
+      // list stayed empty until the 5-second polling refresh, which made the
+      // first visit look like a slow Session load.
+      renderSidebar();
+      renderClosed();
       renderTerminals();
       showBoardView();
       loadClaudeInfo();
@@ -482,13 +501,10 @@
   function showClaudeVersion(info) {
     const label = info && info.version ? 'claude v' + info.version : 'claude 版本未知';
     if (settingsVersionEl) settingsVersionEl.textContent = label;
-    versionSideEl.textContent = label;
     const unknown = !(info && info.version);
     if (settingsVersionEl) settingsVersionEl.classList.toggle('unknown', unknown);
-    versionSideEl.classList.toggle('unknown', unknown);
     if (info && info.path !== undefined) claudePath = info.path || '';
-    if (settingsVersionEl) settingsVersionEl.title = claudePath;
-    versionSideEl.title = unknown ? ((info && info.error) || '') : claudePath;
+    if (settingsVersionEl) settingsVersionEl.title = unknown ? ((info && info.error) || '') : claudePath;
   }
 
   function showUpdateResult(status, output) {
@@ -988,6 +1004,7 @@
     taskboardEl.classList.remove('hidden');
     emptyStateEl.classList.add('hidden');
     stageEl.classList.add('hidden');
+    detachPanelTerminal();
     if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.stage')) {
       document.activeElement.blur();
     }
@@ -1068,6 +1085,7 @@
     closeMenus();
     emptyStateEl.classList.remove('hidden');
     stageEl.classList.add('hidden');
+    detachPanelTerminal();
     sessionView.classList.add('hidden');
     sessionView.classList.remove('terminal-mode');
     sessionView.classList.remove('composer-overlay');
@@ -1084,6 +1102,13 @@
     if (currentView === 'tasks') {
       emptyStateEl.classList.add('hidden');
       taskboardEl.classList.remove('hidden');
+    } else if (terminals.length) {
+      // Standalone shells outlive the last Session. Keep the right panel
+      // reachable instead of hiding every terminal behind the empty state.
+      emptyStateEl.classList.add('hidden');
+      taskboardEl.classList.add('hidden');
+      stageEl.classList.remove('hidden');
+      sessionView.classList.add('hidden');
     } else {
       emptyStateEl.classList.remove('hidden');
       taskboardEl.classList.add('hidden');
@@ -1133,32 +1158,29 @@
     closePanelDrawer();
   }
 
-  // selectTerminal shows a plain shell. It reuses the same xterm adapter and
-  // Attach protocol as a Session but hides the composer and permission shelf.
-  function selectTerminal(t) {
+  // openTerminal shows a standalone shell in the right panel. It does not
+  // replace the main Session view: the panel tab keeps the Session terminal
+  // and the shell separate.
+  function openTerminal(t) {
     if (!t) return;
     enterSessionsView();
-    if (currentKind === 'managed' && currentId) saveDraft();
-    const changed = currentKind !== 'terminal' || !currentTerminal || currentTerminal.id !== t.id;
-    currentKind = 'terminal';
-    currentKey = 't:' + t.id;
-    currentId = null;
-    currentSession = null;
-    currentTerminal = t;
-    if (changed) resetSessionState();
-    emptyStateEl.classList.add('hidden');
-    stageEl.classList.remove('hidden');
-    sessionView.classList.remove('hidden');
-    setChatAvatar(t.cwd);
-    updateTerminalHeader(t);
-    renderSidebar();
+    if (!currentSession) {
+      // A Terminal can be opened without a Session, but the stage owns the
+      // right panel, so reveal the stage even when the main view is empty.
+      emptyStateEl.classList.add('hidden');
+      stageEl.classList.remove('hidden');
+      sessionView.classList.add('hidden');
+    }
+    rpTermId = t.id;
+    showRightPanel();
+    activateRightTab('terminal');
     renderTerminals();
-    ensureTerm();
-    setKeybarEnabled(t.state !== 'exited');
-    connect('terminal', t.id);
-    requestAnimationFrame(focusTerminal);
+    attachPanelTerminal(t);
+    requestAnimationFrame(() => {
+      fitPanelTerminal();
+      if (rpTermAdapter) rpTermAdapter.focus();
+    });
     closeDrawer();
-    closePanelDrawer();
   }
 
   function updateTerminalHeader(t) {
@@ -1210,32 +1232,223 @@
     return row;
   }
 
-  // ---------- shell terminals ----------
+  // ---------- shell terminals (right panel) ----------
+
+  // nextTerminalName keeps standalone shells clearly apart from Sessions.
+  // The server would fall back to the directory name, which looks like a
+  // Session in the panel; "Terminal N" is the tab label the reference UI uses.
+  function nextTerminalName() {
+    const used = new Set(terminals.map((t) => t.name));
+    for (let i = 1; ; i++) {
+      const name = 'Terminal ' + i;
+      if (!used.has(name)) return name;
+    }
+  }
 
   function renderTerminals() {
-    if (!rpTerminalList) return;
+    if (!rpTerminalTabs) return;
     if (rpTermCount) rpTermCount.textContent = String(terminals.length);
-    rpTerminalList.textContent = '';
+    rpTerminalTabs.textContent = '';
     if (!terminals.length) {
-      rpTerminalList.appendChild(make('p', 'sidebar-empty', '没有终端。点上方「+ 新建」创建一个。'));
+      rpTermId = null;
+      detachPanelTerminal();
+      if (rpTerminalEmpty) rpTerminalEmpty.classList.remove('hidden');
+      if (rpTerminalHost) rpTerminalHost.classList.add('hidden');
       return;
     }
+    if (rpTerminalEmpty) rpTerminalEmpty.classList.add('hidden');
+    if (rpTerminalHost) rpTerminalHost.classList.remove('hidden');
+    if (!terminals.some((t) => t.id === rpTermId)) rpTermId = terminals[0].id;
+
     for (const t of terminals) {
-      const active = currentKind === 'terminal' && currentTerminal && currentTerminal.id === t.id;
-      const row = make('div', 'terminal-item' + (active ? ' active' : ''));
-      const main = make('button', 'term-main');
+      const active = t.id === rpTermId;
+      const tab = make('div', 'rp-term-tab' + (active ? ' active' : ''));
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.title = (t.cwd || '未知目录') + (t.state === 'exited' ? '（已退出）' : '');
+      const main = make('button', 'rp-term-main');
       main.type = 'button';
-      main.title = t.cwd;
       main.appendChild(make('span', 'dot ' + (t.state === 'exited' ? 'exited' : 'running')));
-      main.appendChild(make('span', 'term-name', t.name));
-      main.appendChild(make('span', 'term-cwd', t.cwd || '未知目录'));
-      main.addEventListener('click', () => selectTerminal(t));
-      row.appendChild(main);
+      main.appendChild(make('span', 'rp-term-name', t.name));
+      main.addEventListener('click', () => openTerminal(t));
+      tab.appendChild(main);
       const close = miniButton('✕', () => closeTerminalEntity(t));
-      close.classList.add('term-close', 'danger');
-      row.appendChild(close);
-      rpTerminalList.appendChild(row);
+      close.classList.add('rp-term-close', 'danger');
+      tab.appendChild(close);
+      rpTerminalTabs.appendChild(tab);
+      if (active) {
+        requestAnimationFrame(() => {
+          if (!tab.isConnected) return;
+          tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+      }
     }
+    syncPanelTerminal();
+  }
+
+  function activePanelTerminal() {
+    return terminals.find((t) => t.id === rpTermId) || null;
+  }
+
+  function panelTerminalVisible() {
+    if (!stageEl || !rightPanel || !rpTerminalHost) return false;
+    if (stageEl.classList.contains('hidden')) return false;
+    const view = document.getElementById('rp-terminal');
+    if (!view || view.classList.contains('hidden')) return false;
+    if (window.innerWidth <= 1023) return rightPanel.classList.contains('open');
+    return !stageEl.classList.contains('panel-hidden');
+  }
+
+  function ensurePanelTerm() {
+    if (rpTermAdapter) return rpTermAdapter;
+    if (!rpTerminalHost) return null;
+    rpTermAdapter = window.TerminalPane.create(rpTerminalHost, {
+      appearance: appearance,
+      // A shell treats Ctrl+Enter like Enter; only the Claude TUI maps it to
+      // a newline (see createTerminalAdapter).
+      ctrlEnterNewline: false,
+      onData: (data) => sendPanelInput(data),
+      onResize: () => schedulePanelFit(120),
+      onCopy: (text) => copyTextToClipboard(text)
+    });
+    return rpTermAdapter;
+  }
+
+  function sendPanelInput(data) {
+    if (rpTermSocket && rpTermSocket.readyState === WebSocket.OPEN) {
+      rpTermSocket.send(JSON.stringify({ type: 'input', data: encodeText(data) }));
+    }
+  }
+
+  function syncPanelTerminal() {
+    const t = activePanelTerminal();
+    if (!t) {
+      detachPanelTerminal();
+      return;
+    }
+    if (!panelTerminalVisible()) return;
+    attachPanelTerminal(t);
+  }
+
+  function attachPanelTerminal(t) {
+    if (!t) return;
+    const switching = rpTermAttachedId !== t.id;
+    if (switching) {
+      detachPanelTerminal();
+      rpTermAttachedId = t.id;
+      const adapter = ensurePanelTerm();
+      if (adapter) adapter.reset();
+    }
+    if (rpTermAttachEnded) {
+      fitPanelTerminal();
+      return;
+    }
+    if (rpTermSocket &&
+        (rpTermSocket.readyState === WebSocket.CONNECTING || rpTermSocket.readyState === WebSocket.OPEN)) {
+      fitPanelTerminal();
+      return;
+    }
+    connectPanelTerminal(t.id);
+  }
+
+  function detachPanelTerminal() {
+    if (rpTermReconnectTimer) {
+      clearTimeout(rpTermReconnectTimer);
+      rpTermReconnectTimer = null;
+    }
+    rpTermReconnectAttempt = 0;
+    rpTermAttachEnded = false;
+    rpTermLastCols = 0;
+    rpTermLastRows = 0;
+    if (rpTermSocket) {
+      const ws = rpTermSocket;
+      rpTermSocket = null;
+      try { ws.close(); } catch (e) { /* ignore */ }
+    }
+    rpTermAttachedId = null;
+  }
+
+  function connectPanelTerminal(id) {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(proto + '://' + location.host +
+      '/api/terminals/' + encodeURIComponent(id) + '/ws');
+    rpTermSocket = ws;
+    rpTermAttachEnded = false;
+    rpTermLastCols = 0;
+    rpTermLastRows = 0;
+
+    ws.onopen = () => {
+      if (rpTermSocket !== ws) return;
+      rpTermReconnectAttempt = 0;
+      fitPanelTerminal();
+    };
+    ws.onmessage = (ev) => {
+      if (rpTermSocket !== ws) return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      handlePanelFrame(msg);
+    };
+    ws.onclose = () => {
+      if (rpTermSocket !== ws) return;
+      rpTermSocket = null;
+      if (!rpTermAttachEnded && rpTermId === id) schedulePanelReconnect(id);
+    };
+  }
+
+  function schedulePanelReconnect(id) {
+    if (rpTermReconnectTimer || rpTermId !== id) return;
+    const delay = Math.min(30000, 1000 * Math.pow(2, rpTermReconnectAttempt));
+    rpTermReconnectAttempt++;
+    rpTermReconnectTimer = setTimeout(() => {
+      rpTermReconnectTimer = null;
+      if (rpTermId === id && panelTerminalVisible()) connectPanelTerminal(id);
+    }, delay);
+  }
+
+  function handlePanelFrame(msg) {
+    switch (msg.type) {
+      case 'scrollback': {
+        const bytes = b64decode(msg.data);
+        const adapter = ensurePanelTerm();
+        if (adapter) {
+          adapter.reset();
+          adapter.feed(bytes);
+          adapter.scrollToBottom();
+        }
+        break;
+      }
+      case 'output': {
+        const adapter = ensurePanelTerm();
+        if (adapter) adapter.feed(b64decode(msg.data));
+        break;
+      }
+      case 'exit': {
+        rpTermAttachEnded = true;
+        const adapter = ensurePanelTerm();
+        if (adapter) adapter.feed(new TextEncoder().encode('\r\n[终端已退出]\r\n'));
+        refreshSessions();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  function fitPanelTerminal() {
+    if (!rpTermAdapter || !panelTerminalVisible()) return;
+    const size = rpTermAdapter.fit();
+    if (!size) return;
+    if (size.cols === rpTermLastCols && size.rows === rpTermLastRows) return;
+    rpTermLastCols = size.cols;
+    rpTermLastRows = size.rows;
+    if (rpTermSocket && rpTermSocket.readyState === WebSocket.OPEN) {
+      rpTermSocket.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
+    }
+  }
+
+  function schedulePanelFit(delay) {
+    if (panelFitTimer) clearTimeout(panelFitTimer);
+    panelFitTimer = setTimeout(fitPanelTerminal, delay || 0);
   }
 
   async function createTerminal() {
@@ -1252,11 +1465,14 @@
       const created = await api('/api/terminals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd })
+        body: JSON.stringify({ name: nextTerminalName(), cwd })
       });
+      // Select the new tab before the list refresh renders, so the panel
+      // attaches it instead of flashing the previous terminal.
+      rpTermId = created.id;
       await refreshSessions();
       const picked = terminals.find((t) => t.id === created.id) || created;
-      selectTerminal(picked);
+      openTerminal(picked);
     } catch (err) {
       if (!handleAuthError(err)) sessionError.textContent = '新建终端失败：' + err.message;
     }
@@ -1268,8 +1484,9 @@
     sessionError.textContent = '';
     try {
       await api('/api/terminals/' + encodeURIComponent(t.id), { method: 'DELETE' });
-      if (currentKind === 'terminal' && currentTerminal && currentTerminal.id === t.id) {
-        showEmptyState();
+      if (rpTermId === t.id) {
+        detachPanelTerminal();
+        rpTermId = null;
       }
       await refreshSessions();
     } catch (err) {
@@ -2915,6 +3132,7 @@
       rightPanel.style.width = '';
     }
     scheduleFit(0);
+    schedulePanelFit(0);
   }
 
   function startSplitterDrag(ev) {
@@ -2926,6 +3144,7 @@
       layout.rpWidth = clampRPSize(stageRight - e.clientX - 5);
       applyLayoutSizes();
       scheduleFit(120);
+      schedulePanelFit(120);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -2933,6 +3152,7 @@
       document.body.classList.remove('resizing', 'resizing-rp');
       saveLayout();
       scheduleFit(0);
+      schedulePanelFit(0);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
@@ -2948,6 +3168,7 @@
       applyLayoutSizes();
       saveLayout();
       scheduleFit(0);
+      schedulePanelFit(0);
     });
     rpSplitter.addEventListener('dblclick', () => {
       delete layout.rpWidth;
@@ -2982,11 +3203,13 @@
       if (window.innerWidth <= 1023) {
         rightPanel.classList.toggle('open');
         applyPanelVisibility();
+        setTimeout(fitPanelTerminal, 220);
         return;
       }
       panelVisible = !panelVisible;
       applyPanelVisibility();
       scheduleFit(0);
+      setTimeout(fitPanelTerminal, 0);
     });
   }
   if (btnPanelClose) {
@@ -3009,30 +3232,47 @@
     if (graphBodyEl) graphBodyEl.scrollTop = 0;
   }
 
+  function activateRightTab(name) {
+    for (const t of document.querySelectorAll('.rp-tab')) {
+      const on = t.dataset.rp === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    for (const view of document.querySelectorAll('.rp-view')) {
+      view.classList.toggle('hidden', view.id !== 'rp-' + name);
+    }
+    resetPanelScroll();
+    if (name === 'terminal') {
+      renderTerminals();
+      requestAnimationFrame(() => {
+        fitPanelTerminal();
+        if (rpTermAdapter) rpTermAdapter.focus();
+      });
+      return;
+    }
+    const id = currentWorkspaceId();
+    if (!id) {
+      resetWorkspaceState();
+      return;
+    }
+    if (name === 'files') loadFiles(id, workspaceSeq);
+    else if (name === 'graph') loadGraph(id, workspaceSeq, false);
+    else loadGitStatus(id, workspaceSeq);
+  }
+
+  // showRightPanel reveals the panel on both desktop and the phone drawer,
+  // then lets the terminal fit after the drawer transition.
+  function showRightPanel() {
+    if (!rightPanel) return;
+    if (window.innerWidth <= 1023) rightPanel.classList.add('open');
+    else panelVisible = true;
+    applyPanelVisibility();
+    scheduleFit(0);
+    setTimeout(fitPanelTerminal, 220);
+  }
+
   for (const tab of document.querySelectorAll('.rp-tab')) {
-    tab.addEventListener('click', () => {
-      for (const t of document.querySelectorAll('.rp-tab')) {
-        const on = t === tab;
-        t.classList.toggle('active', on);
-        t.setAttribute('aria-selected', on ? 'true' : 'false');
-      }
-      for (const view of document.querySelectorAll('.rp-view')) {
-        view.classList.toggle('hidden', view.id !== 'rp-' + tab.dataset.rp);
-      }
-      resetPanelScroll();
-      const id = currentWorkspaceId();
-      if (tab.dataset.rp === 'terminal') {
-        renderTerminals();
-        return;
-      }
-      if (!id) {
-        resetWorkspaceState();
-        return;
-      }
-      if (tab.dataset.rp === 'files') loadFiles(id, workspaceSeq);
-      else if (tab.dataset.rp === 'graph') loadGraph(id, workspaceSeq, false);
-      else loadGitStatus(id, workspaceSeq);
-    });
+    tab.addEventListener('click', () => activateRightTab(tab.dataset.rp));
   }
 
   if (rpRefresh) rpRefresh.addEventListener('click', () => loadGitStatus());
@@ -3401,6 +3641,10 @@
         sendInput(bytes);
       },
       onResize: () => scheduleFit(150),
+      // Claude Code's TUI uses Ctrl+J for a newline. Browsers cannot deliver
+      // Ctrl+Enter to the TUI as a distinct byte (it arrives as a plain Enter
+      // and submits), so map that shortcut to the TUI's own newline key.
+      ctrlEnterNewline: true,
       // Ctrl+Shift+C / Cmd+C / Ctrl+C with a selection copy the terminal's
       // own selection instead of sending ^C to the PTY.
       onCopy: (text) => copyTextToClipboard(text)
@@ -3998,6 +4242,10 @@
     if (termAdapter) {
       termAdapter.setAppearance(appearance);
       scheduleFit(0);
+    }
+    if (rpTermAdapter) {
+      rpTermAdapter.setAppearance(appearance);
+      schedulePanelFit(0);
     }
   }
 
