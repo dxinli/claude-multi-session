@@ -22,6 +22,10 @@ _避免_：cwd、项目根、工作区
 **Session** 的生命周期位置：`running`、`attached` 或 `exited`。
 _避免_：状态码、status
 
+**Recently Closed**（最近关闭）：
+操作者显式关闭一个 **Session** 后保留 7 天的记录；tmux 已终止，记录只够以 `--resume` 恢复对话或开始新对话。
+_避免_：归档、已删除、历史会话
+
 **Activity**（活动状态）：
 **Session** 当前回合的实时状态，来自 hooks：`running`、`needs_you`、`done`；只存在内存中，服务重启后清空，由下一次 hook 事件重建。它与 **Session State** 独立：`done` 的会话进程仍在 `running`。
 _避免_：状态、status、阶段

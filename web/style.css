@@ -592,6 +592,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .dot.observed { background: transparent; border: 1px solid var(--accent); }
 
 .overview-card.observed-card { border-style: dashed; }
+.overview-card.closed-card { border-style: dashed; background: color-mix(in srgb, var(--panel) 82%, transparent); }
+.overview-card.closed-card .card-name { color: var(--muted); }
 button.resume-btn {
   padding: 6px 11px;
   font-size: 12px;

@@ -206,7 +206,10 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | POST | `/api/sessions` | `{"name?","cwd"}` → Session |
 | PATCH | `/api/sessions/{id}` | `{"name"}` → Session；名字为空或已被未退出的 Session 占用时 400，不存在 404 |
 | POST | `/api/sessions/{id}/restart` | `{"resume":bool}`，省略按 `true` → Session；未退出 409，不存在 404 |
-| DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用 |
+| DELETE | `/api/sessions/{id}` | 关闭并移除 → 204；名字立即可复用；记录进入「最近关闭」 |
+| GET | `/api/closed` | 最近关闭记录（7 天），按关闭时间倒序 |
+| POST | `/api/closed/{id}/reopen` | 从记录新建托管 Session → 201；有 Claude Session ID 时 `--resume`，否则新对话；不存在 404 |
+| DELETE | `/api/closed/{id}` | 彻底删除记录 → 204；不存在 404 |
 | GET | `/api/sessions/{id}/timeline?limit=&before=` | Timeline 视图模型；缺失 Transcript 仍 200；不存在 404 |
 | POST | `/api/sessions/{id}/input` | `{"data":"<base64>"}` → 204；写入 Attach PTY；超过 64 KiB 413 |
 | GET | `/api/observed` | Observed Session 列表；不包含已托管的 Claude Session ID |
@@ -221,7 +224,7 @@ tmux server 无法查询时（例如 tmux 未安装），对账报错但不改�
 | GET | `/api/events?session={id}` | hook 事件 WebSocket 升级；`session` 可省略，未知会话 404 |
 | GET | `/api/ws?session={id}` | WebSocket 升级 |
 
-Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`adopted?`（`true` 表示收养会话）、`trusted`、`activity?`（`running` / `needs_you` / `done`）、`hooksActive`。`trusted` 来自 Claude 配置里的 workspace trust；`activity` 与 `hooksActive` 只存在内存中，服务重启后从下一次事件重建。
+Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、`exitCode?`、`cols`、`rows`、`claudeSessionId?`（用于判断关闭后能否恢复对话）、`adopted?`（`true` 表示收养会话且没有可恢复对话）、`trusted`、`activity?`（`running` / `needs_you` / `done`）、`hooksActive`。`trusted` 来自 Claude 配置里的 workspace trust；`activity` 与 `hooksActive` 只存在内存中，服务重启后从下一次事件重建。
 
 ### hooks 控制面与实时事件
 
@@ -325,7 +328,7 @@ Session info：`id`、`name`、`cwd`、`state`、`createdAt`、`lastOutputAt`、
 - **工作区外壳**：标题栏 40px，会话标签（项目字母头像 + 名字 + 关闭）、`+`、主题/右栏/终端图标；左侧栏 288px；聊天卡片与右栏之间是 10px 的可拖拽分隔条（右栏宽度 320px 起，保存在本浏览器）；终端 dock 默认高 280px，顶部 9px 分隔条可拖拽（140px–72vh）。窄屏（<1024px）隐藏右栏，侧栏变抽屉，终端变全屏；手机保留 Key Bar。
 - **右栏（只读真实数据）**：`changes` / `files` / `graph` 都接后端，不再有示例数据。`changes` 读 `GET /api/sessions/{id}/git` 与 `/git/diff?path=`，显示分支、工作区 +/- 与逐文件 diff；`files` 读 `/files` 与 `/file?path=`，树中带状态字母，文件内容只读展示；`graph` 读 `/git/log?limit=`，用提交的 parents 在客户端计算 lane，显示 HEAD/本地/远端/tag refs、merge 曲线与“加载更多”。面板不提供提交/回滚/推送，因此不放这些按钮；工作目录不是 Git 仓库时显示原因而不是空表。
 
-- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** / **观察会话** 分组展示卡片。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”；**Observed Session** 单独一组，标记“只读”。卡片显示状态点、名字、状态、**Working Directory**、最后输出/更新时间，托管卡片提供重启/新对话/重命名/关闭，观察卡片只提供“以 resume 继续”。手机单列。
+- **总览**（未选会话）：按 **需要你** / **运行中** / **最近结束** / **最近关闭** / **观察会话** 分组展示卡片。**最近关闭** 是显式关闭后保留 7 天的记录；tmux 已终止，卡片按是否有 **Claude Session ID** 提供「恢复对话」或「新对话」，另有「彻底删除」。**需要你** 先看 **Activity** 的 `needs_you`（PermissionRequest 等待网页审批），非零退出码作为 hooks 未上报时的 fallback；`running`/`attached` 且未需要你进入“运行中”，其余 `exited` 进入“最近结束”；**Observed Session** 单独一组，标记“只读”。卡片显示状态点、名字、状态、**Working Directory**、最后输出/更新时间，托管卡片提供重启/新对话/重命名/关闭，观察卡片只提供“以 resume 继续”。手机单列。
 - **侧栏**：connected 状态、Focus（总览）、Projects 分组与搜索框。**Session** 与 **Observed Session** 按 **Working Directory** 分组，组头带项目字母头像、目录名与数量；同组内托管会话在前、观察会话在后。观察行有“只读”标记且没有重命名/关闭动作；托管行保留重命名与关闭，名字旁用 `需要你`/`完成` 小徽标显示 **Activity**。重启/新对话在总览卡片与聊天头部的会话菜单里。手机收进带遮罩的抽屉。
 - **Timeline**：消息从旧到新，用户与助手答案默认展开。Markdown 标题、列表、代码块、表格由 vendored `marked 12.0.2` 渲染，渲染后经 `DOMPurify 3.1.6` 消毒；链接在新窗口打开。**Tool Card** 默认折叠成一行，点击展开查看输入、结果、diff、待办与 agent 元数据；错误、权限结果与计划默认展开。**thinking** 折叠。工具至少覆盖 Bash、Edit/Write（统一 diff）、Read/Grep/Glob、Agent、TodoWrite、ExitPlanMode。折叠状态在 5 秒刷新后保留；加载更早页后暂停自动刷新。
 - **Observed Session 视图**：只读 Timeline，不连接 Attach WebSocket，隐藏 composer、终端开关、右栏、权限货架以及重命名/重启/新对话/关闭。顶栏只保留“以 resume 继续”。确认框说明这会新建托管会话、不会接管原进程，并警告原 `claude` 进程可能仍在运行；`active` 时追加“最近仍有写入，风险更高”。接管成功后自动选中返回的新托管会话，观察条目在下一次刷新时消失。

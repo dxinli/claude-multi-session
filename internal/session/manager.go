@@ -78,10 +78,12 @@ type Options struct {
 
 // Manager owns all Sessions and their metadata.
 type Manager struct {
-	mu       sync.Mutex
-	opts     Options
-	sessions map[string]*Session
-	metaPath string
+	mu         sync.Mutex
+	opts       Options
+	sessions   map[string]*Session
+	metaPath   string
+	closed     map[string]ClosedInfo
+	closedPath string
 	// closing holds Sessions that Close is shutting down, so a name stays taken
 	// until the tmux kill finishes and metadata is removed. The guarded check
 	// and mark under m.mu makes concurrent Closes of one Session fail fast.
@@ -141,10 +143,13 @@ func NewManager(opts Options) (*Manager, error) {
 		opts:         opts,
 		sessions:     make(map[string]*Session),
 		metaPath:     filepath.Join(opts.StateDir, "sessions.json"),
+		closed:       make(map[string]ClosedInfo),
+		closedPath:   closedPathFor(opts.StateDir),
 		closing:      make(map[string]bool),
 		observedStop: make(chan struct{}),
 	}
 	m.load()
+	m.loadClosed()
 	m.initObserved()
 	return m, nil
 }
@@ -390,12 +395,17 @@ func (m *Manager) Close(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	m.closing[id] = true
+	meta := s.Meta()
+	// The Adopted flag says whether the conversation can be resumed. Close
+	// keeps the record so the page can offer resume or a new conversation.
+	adopted := s.Info().Adopted
 	m.mu.Unlock()
 	s.close(ctx)
 	m.removeHookSettings(id)
 	m.mu.Lock()
 	delete(m.sessions, id)
 	delete(m.closing, id)
+	m.recordClosedLocked(meta, adopted)
 	m.persistLocked()
 	m.mu.Unlock()
 	return nil
