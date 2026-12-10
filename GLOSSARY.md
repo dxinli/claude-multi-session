@@ -42,10 +42,6 @@ _避免_：会话 uuid、恢复 id
 管理器创建并持有 **tmux** 与 **Attach PTY** 的 **Session**；可以输入、重启与关闭。
 _避免_：自有会话、本地会话
 
-**Observed Session**（观察会话）：
-不由管理器创建、只能经 **Transcript** 读取的 `claude` 会话；没有可写的 **Attach PTY**，不能直接输入，只能显式以 `--resume` 转成新的 **Session** 继续。
-_避免_：外部会话、导入会话、只读会话
-
 **Transcript**（会话转写）：
 **claude** 为每个 **Claude Session ID** 写下的结构化事件记录（用户消息、助手回复、工具调用与结果、权限决定），存放在 `~/.claude/projects/` 下；它是 **Timeline** 的数据来源，不是终端的字节流。
 _避免_：jsonl、日志、历史

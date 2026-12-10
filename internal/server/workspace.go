@@ -13,8 +13,7 @@ import (
 )
 
 // workspaceCwd resolves the managed Session's Working Directory for the
-// read-only workspace panels. Observed Sessions have no route here: their view
-// hides the right panel in the page.
+// read-only workspace panels.
 func (s *Server) workspaceCwd(w http.ResponseWriter, r *http.Request) (string, bool) {
 	sess, ok := s.mgr.Get(r.PathValue("id"))
 	if !ok {

@@ -100,9 +100,6 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("GET /api/sessions/{id}/files", s.auth(http.HandlerFunc(s.handleFiles)))
 	s.mux.Handle("GET /api/sessions/{id}/file", s.auth(http.HandlerFunc(s.handleFile)))
 	s.mux.Handle("GET /api/sessions/{id}/commands", s.auth(http.HandlerFunc(s.handleCommands)))
-	s.mux.Handle("GET /api/observed", s.auth(http.HandlerFunc(s.handleListObserved)))
-	s.mux.Handle("GET /api/observed/{claudeSessionId}/timeline", s.auth(http.HandlerFunc(s.handleObservedTimeline)))
-	s.mux.Handle("POST /api/observed/{claudeSessionId}/resume", s.auth(http.HandlerFunc(s.handleResumeObserved)))
 	s.mux.Handle("POST /api/sessions/{id}/input", s.auth(http.HandlerFunc(s.handleInput)))
 	s.mux.Handle("GET /api/permissions", s.auth(http.HandlerFunc(s.handleListPermissions)))
 	s.mux.Handle("POST /api/permissions/{id}", s.auth(http.HandlerFunc(s.handlePermissionDecision)))
@@ -513,8 +510,8 @@ func loopbackRemote(remoteAddr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// timelinePage parses the shared limit/before query used by both the managed
-// and observed Timeline endpoints. It writes the client error itself.
+// timelinePage parses the shared limit/before query used by the managed
+// Timeline endpoint. It writes the client error itself.
 func timelinePage(w http.ResponseWriter, r *http.Request) (limit int, before int64, ok bool) {
 	limit = transcript.DefaultLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -535,66 +532,6 @@ func timelinePage(w http.ResponseWriter, r *http.Request) (limit int, before int
 		before = n
 	}
 	return limit, before, true
-}
-
-// handleListObserved returns the external Claude Code sessions the manager can
-// read but does not own. Managed Claude Session IDs are excluded.
-func (s *Server) handleListObserved(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mgr.Observed())
-}
-
-// handleObservedTimeline returns one page of an Observed Session's Transcript.
-// An unknown ID or a vanished transcript is a 404, unlike a managed Session's
-// Timeline which degrades to an unavailable page.
-func (s *Server) handleObservedTimeline(w http.ResponseWriter, r *http.Request) {
-	limit, before, ok := timelinePage(w, r)
-	if !ok {
-		return
-	}
-	tl, err := s.mgr.ObservedTimeline(r.PathValue("claudeSessionId"), limit, before)
-	if err != nil {
-		writeObservedError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, tl)
-}
-
-type resumeObservedRequest struct {
-	Name string `json:"name"`
-}
-
-// handleResumeObserved explicitly turns an Observed Session into a Managed
-// Session with --resume. The name is optional and follows Create's rules.
-func (s *Server) handleResumeObserved(w http.ResponseWriter, r *http.Request) {
-	var req resumeObservedRequest
-	if r.ContentLength != 0 {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&req); err != nil {
-			writeError(w, http.StatusBadRequest, "请求格式错误")
-			return
-		}
-	}
-	sess, err := s.mgr.ResumeObserved(r.Context(), r.PathValue("claudeSessionId"), req.Name)
-	if err != nil {
-		writeObservedError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, sess.Info())
-}
-
-// writeObservedError maps Observed Session errors: a missing session or
-// transcript is 404, an already-taken-over conversation is a conflict, and an
-// unusable Working Directory is a client mistake.
-func writeObservedError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, session.ErrObservedNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, session.ErrObservedResumed):
-		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, session.ErrObservedCwd):
-		writeError(w, http.StatusBadRequest, err.Error())
-	default:
-		writeError(w, http.StatusBadRequest, err.Error())
-	}
 }
 
 type inputRequest struct {
@@ -732,13 +669,14 @@ func (s *Server) claudePath() (string, error) {
 }
 
 // writeManagerError maps Session errors to HTTP statuses: a missing Session is
-// 404, a Session that cannot be restarted because it has not exited is a
-// conflict (409), and every other manager error is a client mistake (400).
+// 404, a Session that cannot be restarted because it has not exited or whose
+// Claude Session ID is already in use is a conflict (409), and every other
+// manager error is a client mistake (400).
 func writeManagerError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, session.ErrNotFound), errors.Is(err, session.ErrClosedNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, session.ErrNotExited):
+	case errors.Is(err, session.ErrNotExited), errors.Is(err, session.ErrClaudeSessionInUse):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, err.Error())

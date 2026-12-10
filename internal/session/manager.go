@@ -42,6 +42,11 @@ var ErrNotExited = errors.New("会话尚未退出，只有已退出的会话可�
 // Claude Session ID is unknown because its process was not started with metadata.
 var ErrNoConversation = errors.New("该会话是收养的，没有可恢复的对话；请选择新对话")
 
+// ErrClaudeSessionInUse means the Claude Session ID already backs another
+// Managed Session. Two tmux panes resuming the same transcript concurrently
+// would corrupt its append log.
+var ErrClaudeSessionInUse = errors.New("该 Claude Session 已被其他会话使用")
+
 // Options configure a Manager. Tests supply a PaneCommand that runs a stub
 // program instead of claude.
 type Options struct {
@@ -91,14 +96,6 @@ type Manager struct {
 	// maintainStop is closed by Shutdown to stop the periodic prune.
 	maintainOnce sync.Once
 	maintainStop chan struct{}
-
-	// observed caches externally created Claude sessions under ProjectsDir.
-	// observedStop is closed by Shutdown; the start/stop Once guards keep a
-	// never-started watcher from being closed twice.
-	observed          *observedCache
-	observedStartOnce sync.Once
-	observedStopOnce  sync.Once
-	observedStop      chan struct{}
 }
 
 // NewManager creates the state directory and restores the persisted Session
@@ -140,17 +137,15 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 
 	m := &Manager{
-		opts:         opts,
-		sessions:     make(map[string]*Session),
-		metaPath:     filepath.Join(opts.StateDir, "sessions.json"),
-		closed:       make(map[string]ClosedInfo),
-		closedPath:   closedPathFor(opts.StateDir),
-		closing:      make(map[string]bool),
-		observedStop: make(chan struct{}),
+		opts:       opts,
+		sessions:   make(map[string]*Session),
+		metaPath:   filepath.Join(opts.StateDir, "sessions.json"),
+		closed:     make(map[string]ClosedInfo),
+		closedPath: closedPathFor(opts.StateDir),
+		closing:    make(map[string]bool),
 	}
 	m.load()
 	m.loadClosed()
-	m.initObserved()
 	return m, nil
 }
 
@@ -259,7 +254,7 @@ func (m *Manager) create(ctx context.Context, opts CreateOptions, claudeSessionI
 	if resume {
 		for _, other := range m.sessions {
 			if other.Meta().ClaudeSessionID == claudeSessionID {
-				return nil, ErrObservedResumed
+				return nil, ErrClaudeSessionInUse
 			}
 		}
 	}
@@ -608,7 +603,6 @@ func (m *Manager) Shutdown() {
 			close(m.maintainStop)
 		}
 	})
-	m.stopObserved()
 	m.mu.Lock()
 	sessions := make([]*Session, 0, len(m.sessions))
 	for _, s := range m.sessions {

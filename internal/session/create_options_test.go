@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,26 @@ func TestCreateWithLaunchOptions(t *testing.T) {
 	}
 	if got.Meta().PermissionMode != "acceptEdits" || got.Meta().Model != "sonnet" {
 		t.Fatalf("reloaded meta = %+v, want acceptEdits/sonnet", got.Meta())
+	}
+}
+
+// TestCreateResumedRejectsClaudeSessionInUse keeps the duplicate-resume guard:
+// two panes must never append to the same Transcript.
+func TestCreateResumedRejectsClaudeSessionInUse(t *testing.T) {
+	skipWithoutTmux(t)
+	ctx := context.Background()
+	m, _ := newTestManager(t)
+	first, err := m.Create(ctx, "first", t.TempDir())
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close(context.Background(), first.Meta().ID) })
+	id := first.Meta().ClaudeSessionID
+	if id == "" {
+		t.Fatal("created Session has no Claude Session ID")
+	}
+	if _, err := m.CreateResumed(ctx, "second", t.TempDir(), id); !errors.Is(err, ErrClaudeSessionInUse) {
+		t.Fatalf("duplicate resume error = %v, want ErrClaudeSessionInUse", err)
 	}
 }
 
