@@ -94,7 +94,7 @@ claude update
 - 打开页面先看到**任务看板**（未选会话时的默认总览）：可以创建项目、建任务、拖列改状态。选择左侧会话后主区直接是全页 Claude TUI，不用再点“终端”；标题栏「会话 / 任务」可随时切回看板。
 - 工作区：顶部「会话 / 任务」切换与会话标签，左侧工作目录/会话栏（搜索、全部展开/收起、最近关闭），主区终端或任务看板，底部 **Composer**。不再有会话观察卡片、Timeline 与右栏；终端与 Composer 之间是权限货架。
 - 终端常驻并自动 fit：切换会话时 WebSocket 重连，先用 `scrollback` 重置屏幕再写实时输出；终端顶部可搜索输出，手机底部有 **Key Bar**。会话退出后终端显示退出提示，可从会话菜单重启。
-- **Composer** 固定在终端下方，只在托管会话显示：Enter 发送、Shift+Enter 换行。格式工具写入 Markdown；Ask 芯片显示最新权限模式，点击等同终端 Shift+Tab；模型芯片显示最近使用的模型，点击打开终端模型选择器；上下文芯片显示最近一次请求的输入 token，点击打开 `/context`。输入 `/` 时出现命令补全（内置 + 项目/用户命令），上下键选择、Enter/Tab 填入。文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。
+- **Composer** 固定在终端下方，只在托管会话显示：Enter 发送、Shift+Enter 换行。格式工具写入 Markdown；权限芯片显示最新权限模式，点击选择 Ask before edits / Edit automatically / Plan mode / Auto mode（运行时用 Shift+Tab 切换并校验）；模型芯片显示最近使用的模型，点击向终端发送 `/model` 打开原生选择器，列表跟随当前 Claude Code 环境，键盘焦点交给终端直到选择结束；上下文芯片显示最近一次请求的输入 token 与占比，点击打开 `/context`。焦点不在终端时按 Escape 会转发给 TUI 中断当前任务，而不是退出会话视图。输入 `/` 时出现命令补全（内置 + 项目/用户命令），上下键选择、Enter/Tab 填入。文本仍然写入该会话的 **Attach PTY**，所以 `/ship`、`/steward` 等 **Interactive Command** 仍然可用。
 - 图片：点回形针选择文件，或直接粘贴/拖入 composer。只接受 PNG、JPEG、GIF、WebP，单张上限 10 MiB；上传后显示缩略图，发送时在提示末尾追加 `[图片附件]` 与绝对路径。文件保存在 `<cwd>/.claude-multi-session/uploads/`，目录自带 `.gitignore`（`*`），不会污染项目 git status；关闭会话不会自动删除这些文件。多行文本与附件段落用 bracketed paste 一次写入，不会逐行提交。
 - 页脚显示 Git 分支与工作区 +/-；只读取 `GET /api/sessions/{id}/git`，不再提供 changes/files/graph 面板。
 - 需要审批时，权限货架出现在终端与 **Composer** 之间：显示工具名、格式化后的输入与权限建议，按钮为「允许一次」「拒绝」「去终端处理」。卡片挂起时侧栏与标题显示“需要你”；解决后卡片消失并短暂提示结果。刷新页面或换设备登录后，选中该会话会重新读取仍挂起的卡片。选「去终端处理」会聚焦终端，让原生弹窗可见。
@@ -132,7 +132,7 @@ claude update
 1. 用 `--port 4291 --socket cms_accept --state-dir /tmp/cms-accept` 启动，登录并新建一个已信任目录的 **Session**。
 2. 确认 `/tmp/cms-accept/settings/<Session ID>.json` 存在且权限为 `600`，内容里的 URL 带该会话 ID 与 token；`tmux -L cms_accept display-message -t cms_<id> -p '#{pane_start_command}'` 应能看到 `--settings`。
 3. 在 Prompt Box 发送 prompt。Transcript 尚未写入时，Tool Card 应已经以“运行中”出现，随后变成完成/失败；`Stop` 后侧栏与标题显示“完成”，重新发 prompt 后回到运行中。
-4. 打开终端查看 `/status` 或重启会话，确认 `SessionStart` 已让“等待 hooks 事件”提示消失；服务重启后 tmux 会话仍在，收到下一条事件后状态恢复（内存状态不持久）。
+4. 打开终端查看 `/status`，再发一条提示确认实时状态（需要你/运行中）恢复；服务重启后 tmux 会话仍在，收到下一条事件后状态恢复（内存状态不持久）。
 5. 新建一个未在 `~/.claude.json` 中信任的目录的 **Session**：TUI 停在信任对话框，权限货架显示“权限卡片与 hooks 实时事件暂不可用，请在终端处理”。在终端接受后，发送 prompt 应恢复实时事件，且全局配置没有被服务改写。
 
 验收结束后 `tmux -L cms_accept kill-server`，删除 `/tmp/cms-accept`。
@@ -192,7 +192,7 @@ claude update
 ## 纯终端（Shell Terminal）
 
 - 新建：标题栏的终端图标，或空状态里的「新建终端」。新终端默认使用当前 **Session** 的 **Working Directory**；没有选中会话时使用配置 roots 的第一个目录。
-- 侧栏 **Terminals** 分组列出终端名、cwd 与状态；点击进入全页 shell，没有 Composer、权限货架或 hooks 提示。行尾 ✕ 或聊天头部 ✕ 关闭终端（确认后 kill tmux）。
+- 侧栏 **Terminals** 分组列出终端名、cwd 与状态；点击进入全页 shell，没有 Composer 或权限货架。行尾 ✕ 或聊天头部 ✕ 关闭终端（确认后 kill tmux）。
 - 终端在独立的 tmux 会话 `cmst_<id>` 中运行 `$SHELL -l`，元数据存在 `<stateDir>/terminals.json`。服务重启后仍按 tmux 会话恢复；刷新页面会重连并回放 scrollback。
 - 与 Claude **Session** 完全隔离：不产生 hooks、不写 `sessions.json`、不出现在权限卡片或会话标签里；反之 Session 也不出现在 Terminals 列表。
 - 手工验收：新建终端，`cd` 到其他目录、运行 `ls` 与 `vim` 等全屏程序；开两个终端确认输出不串流；调整窗口与侧栏，确认 xterm 重新 fit；刷新页面确认回放；重启服务确认终端仍在；关闭确认 tmux 会话消失。
