@@ -51,8 +51,8 @@ type Timeline struct {
 	HasMore     bool      `json:"hasMore"`
 	Before      int64     `json:"before"`
 	UpdatedAt   time.Time `json:"updatedAt"`
-	Unavailable bool   `json:"unavailable,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	Unavailable bool      `json:"unavailable,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
 	// Pending means the Session has not written its transcript yet: a managed
 	// Session whose claude process is running but has received no message. It
 	// is a normal empty state, not an error, and the page keeps polling.
@@ -170,7 +170,7 @@ func Build(opts Options) Timeline {
 	tl := Timeline{SessionID: opts.SessionID, Cwd: opts.Cwd, Items: []Item{}}
 	if opts.SessionID == "" {
 		tl.Unavailable = true
-		tl.Reason = "该会话没有 Claude Session ID"
+		tl.Reason = "这是收养会话，无法定位它的 Claude 会话 ID；终端仍可正常使用。重启为「新对话」后，新时间线会从这里开始。"
 		return tl
 	}
 	path, err := Locate(opts.ProjectsDir, opts.Cwd, opts.SessionID)

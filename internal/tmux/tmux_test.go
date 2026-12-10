@@ -31,13 +31,13 @@ func TestParsePaneInfo(t *testing.T) {
 		want SessionInfo
 	}{
 		{
-			"120 36 0  /home/sakura/code",
-			SessionInfo{Cols: 120, Rows: 36, CurrentPath: "/home/sakura/code"},
+			"120 36 0  4242 /home/sakura/code",
+			SessionInfo{Cols: 120, Rows: 36, PanePID: 4242, CurrentPath: "/home/sakura/code"},
 		},
 		{
 			// A dead pane carries its exit code; the directory may have spaces.
-			"80 24 1 3 /tmp/a b c",
-			SessionInfo{Cols: 80, Rows: 24, Dead: true, ExitCode: 3, CurrentPath: "/tmp/a b c"},
+			"80 24 1 3 5151 /tmp/a b c",
+			SessionInfo{Cols: 80, Rows: 24, Dead: true, ExitCode: 3, PanePID: 5151, CurrentPath: "/tmp/a b c"},
 		},
 	}
 	for _, c := range cases {

@@ -197,6 +197,45 @@ func TestReconcileAdoptsOrphan(t *testing.T) {
 	logger.noErrors(t)
 }
 
+// TestReconcileAdoptsOrphanWithRecoveredSessionID checks that an orphan whose
+// pane command still carries --session-id is adopted with that ID: its
+// Timeline becomes readable and it no longer counts as conversation-less.
+func TestReconcileAdoptsOrphanWithRecoveredSessionID(t *testing.T) {
+	skipWithoutTmux(t)
+	dir := t.TempDir()
+	runner := newTestRunner(t)
+	cwd := t.TempDir()
+	orphan := "cms_" + newID()
+	startStubSession(t, runner, orphan, cwd)
+	wantID := newID()
+	logger := &stubLogger{}
+	m, err := NewManager(Options{
+		Runner:               runner,
+		StateDir:             dir + "/state",
+		Logger:               logger,
+		PaneCommand:          func(*Session) string { return "exec sleep 30" },
+		SessionIDFromProcess: func(pid int) string { return wantID },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Shutdown)
+	if err := m.Reconcile(context.Background()); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	adopted := sessionWithTmuxName(t, m, orphan)
+	if adopted == nil {
+		t.Fatal("orphan tmux session was not adopted")
+	}
+	if got := adopted.Meta().ClaudeSessionID; got != wantID {
+		t.Fatalf("recovered Claude Session ID = %q, want %q", got, wantID)
+	}
+	if adopted.Info().Adopted {
+		t.Fatal("adopted Session with a recovered ID still reports Adopted")
+	}
+	logger.noErrors(t)
+}
+
 // TestPruneRemovesOnlyOldExits checks the retention window: an exit older than
 // seven days is removed and persisted, a recent exit and a running Session stay.
 func TestPruneRemovesOnlyOldExits(t *testing.T) {

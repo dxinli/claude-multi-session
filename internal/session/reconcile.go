@@ -170,15 +170,23 @@ func (m *Manager) adopt(ctx context.Context, info tmux.SessionInfo) {
 			taken = append(taken, s.Meta().Name)
 		}
 	}
+	// The pane command may still carry --session-id/--resume. Recovering it
+	// makes the adopted Session's Transcript readable and allows a resume
+	// restart; without it the Session has only "new conversation".
+	claudeSessionID := ""
+	if info.PanePID > 0 {
+		claudeSessionID = m.sessionIDFromProcess(info.PanePID)
+	}
 	meta := Meta{
-		ID:        newID(),
-		Name:      UniqueName(base, taken),
-		Cwd:       cwd,
-		Tool:      "claude",
-		CreatedAt: time.Now(),
-		Cols:      cols,
-		Rows:      rows,
-		TmuxName:  info.Name,
+		ID:              newID(),
+		Name:            UniqueName(base, taken),
+		Cwd:             cwd,
+		Tool:            "claude",
+		ClaudeSessionID: claudeSessionID,
+		CreatedAt:       time.Now(),
+		Cols:            cols,
+		Rows:            rows,
+		TmuxName:        info.Name,
 	}
 	s := newSession(m, meta)
 	m.sessions[meta.ID] = s

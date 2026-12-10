@@ -251,8 +251,13 @@ func TestBuildMissingTranscriptIsPending(t *testing.T) {
 
 func TestBuildWithoutClaudeSessionIDIsUnavailable(t *testing.T) {
 	tl := Build(Options{ProjectsDir: t.TempDir(), Cwd: "/work/x"})
-	if !tl.Unavailable || !strings.Contains(tl.Reason, "Claude Session ID") {
-		t.Fatalf("Timeline = %+v, want an unavailable reason naming the missing ID", tl)
+	if !tl.Unavailable {
+		t.Fatalf("Timeline = %+v, want unavailable", tl)
+	}
+	for _, want := range []string{"收养", "终端", "新对话"} {
+		if !strings.Contains(tl.Reason, want) {
+			t.Fatalf("reason = %q, want it to mention %q", tl.Reason, want)
+		}
 	}
 }
 
