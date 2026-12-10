@@ -48,6 +48,8 @@ func TestPageWiresTerminalRegions(t *testing.T) {
 		`id="empty-state"`,
 		`id="terminal-pane"`,
 		`id="terminal"`,
+		`id="terminal-list"`,
+		`id="btn-new-terminal"`,
 		`id="prompt-input"`,
 		`id="permission-shelf"`,
 		`id="hooks-hint"`,

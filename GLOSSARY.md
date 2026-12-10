@@ -42,6 +42,10 @@ _避免_：会话 uuid、恢复 id
 管理器创建并持有 **tmux** 与 **Attach PTY** 的 **Session**；可以输入、重启与关闭。
 _避免_：自有会话、本地会话
 
+**Shell Terminal**（纯终端）：
+与 **Session** 并列的轻量实体：独立 tmux 会话 `cmst_<id>` 中运行 `$SHELL -l`，拥有 **Attach PTY**、Replay 与订阅者，但没有 hooks、**Transcript**、**Activity**、**Claude Session ID** 或 resume。元数据存在 `terminals.json`。
+_避免_：SSH 终端、系统终端、终端会话
+
 **Transcript**（会话转写）：
 **claude** 为每个 **Claude Session ID** 写下的结构化事件记录（用户消息、助手回复、工具调用与结果、权限决定），存放在 `~/.claude/projects/` 下；它是 **Timeline** 的数据来源，不是终端的字节流。
 _避免_：jsonl、日志、历史

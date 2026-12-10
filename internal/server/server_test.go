@@ -26,6 +26,7 @@ import (
 	"github.com/dxinli/claude-multi-session/internal/config"
 	"github.com/dxinli/claude-multi-session/internal/session"
 	"github.com/dxinli/claude-multi-session/internal/shell"
+	"github.com/dxinli/claude-multi-session/internal/terminal"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
 	"github.com/dxinli/claude-multi-session/internal/transcript"
 	"github.com/dxinli/claude-multi-session/web"
@@ -64,6 +65,7 @@ type testEnv struct {
 	srvURL      string
 	cookie      string
 	mgr         *session.Manager
+	termMgr     *terminal.Manager
 	runner      *tmux.Runner
 	cfg         *config.Config
 	projectsDir string
@@ -152,11 +154,24 @@ func newTestEnvWithPane(t *testing.T, claudePath string, pane func(*session.Sess
 		_ = exec.Command("tmux", "-L", socket, "kill-server").Run()
 	})
 
+	termMgr, err := terminal.NewManager(terminal.Options{
+		Runner:   runner,
+		StateDir: stateDir,
+		Logger:   logger,
+		// Keep tests off the user's login shell; tests that need a real shell
+		// configure their own manager.
+		ShellCommand: func(string) string { return "exec sleep 30" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { termMgr.Shutdown() })
+
 	webFS, err := fs.Sub(web.FS, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, mgr, webFS, logger)
+	srv := New(cfg, mgr, webFS, logger, termMgr)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	// Hook settings need the real listener address; the httptest port is only
@@ -167,6 +182,7 @@ func newTestEnvWithPane(t *testing.T, claudePath string, pane func(*session.Sess
 		srvURL:      ts.URL,
 		cookie:      login(t, ts.URL, cfg.Token),
 		mgr:         mgr,
+		termMgr:     termMgr,
 		runner:      runner,
 		cfg:         cfg,
 		projectsDir: projectsDir,

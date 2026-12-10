@@ -2075,3 +2075,74 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
   line-height: 1;
 }
 .attachment-remove:hover { background: var(--panel-2); color: var(--text); }
+
+/* ---------- shell terminals ---------- */
+
+.side-term-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 8px 4px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 530;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.terminal-list {
+  flex: 0 0 auto;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 0 0 6px;
+}
+.terminal-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  padding: 0 4px;
+}
+.terminal-item:hover, .terminal-item.active { background: var(--accent-dim); }
+.term-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.term-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.term-cwd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 10.5px;
+  text-align: right;
+}
+.term-close { width: 20px; height: 20px; margin: 0; padding: 0; flex: 0 0 20px; }
+
+.terminal-mode .composer,
+.terminal-mode .permission-shelf,
+.terminal-mode .hooks-hint { display: none; }
+
+.empty-actions { display: flex; gap: 8px; justify-content: center; }
+.empty-actions button {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
