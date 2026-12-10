@@ -25,6 +25,16 @@ const (
 	// MaxLimit is the largest page a caller may request.
 	MaxLimit = 500
 
+	// DefaultImageLimit is how many prompt images the strip receives when the
+	// caller does not ask for a limit. Only the newest ones are returned.
+	DefaultImageLimit = 50
+	// MaxImageLimit is the largest image list a caller may request.
+	MaxImageLimit = 200
+	// MaxImageBytes bounds one decoded prompt image. Claude accepts images in
+	// the same range; the cap keeps a corrupt transcript from exhausting the
+	// service.
+	MaxImageBytes = 25 << 20
+
 	// MaxResultBytes caps one tool result shown in a Tool Card. Larger output
 	// is truncated at a UTF-8 boundary and the item is flagged Truncated.
 	MaxResultBytes = 32 * 1024

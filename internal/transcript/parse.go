@@ -87,8 +87,9 @@ type block struct {
 	Content   json.RawMessage `json:"content"`
 	IsError   *bool           `json:"is_error"`
 	Source    *struct {
-		Type string `json:"type"`
-		Data string `json:"data"`
+		Type      string `json:"type"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
 	} `json:"source"`
 }
 
