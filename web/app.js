@@ -39,8 +39,9 @@
   const nmCreate = el('nm-create');
   const sessionError = el('session-error');
   const sessionGroups = el('session-groups');
-  const terminalList = el('terminal-list');
-  const terminalCount = el('terminal-count');
+  const rpTerminalList = el('rp-terminal-list');
+  const rpTermCount = el('rp-term-count');
+  const rpNewTerminal = el('rp-new-terminal');
   const connEl = el('conn');
   const versionSideEl = el('claude-version-side');
 
@@ -77,14 +78,38 @@
   const fontSizeEl = el('font-size');
   const cursorBlinkEl = el('cursor-blink');
 
+  // Right panel restored from 1ab2beb (removed in #49): changes/files/graph.
+  const rpSplitter = el('rp-splitter');
+  const rightPanel = el('right-panel');
+  const btnPanelClose = el('btn-panel-close');
+  const rpChangesCount = el('rp-changes-count');
+  const rpChangesStat = el('rp-changes-stat');
+  const rpRefresh = el('rp-refresh');
+  const changesFilter = el('changes-filter');
+  const changesFilesEl = el('changes-files');
+  const diffHeadEl = el('diff-head');
+  const diffCodeEl = el('diff-code');
+  const rpFilesRefresh = el('rp-files-refresh');
+  const filesFilter = el('files-filter');
+  const fileTreeEl = el('file-tree');
+  const editorTabEl = el('editor-tab');
+  const editorCrumbEl = el('editor-crumb');
+  const editorCodeEl = el('editor-code');
+  const rpGraphRefresh = el('rp-graph-refresh');
+  const graphStatEl = el('graph-stat');
+  const graphBodyEl = el('graph-body');
+  const termMenu = el('term-menu');
+  const termMenuCopy = el('term-menu-copy');
+
   const stageEl = el('stage');
   const sessionTabs = el('session-tabs');
   const btnTabNew = el('btn-tab-new');
   const btnTheme = el('btn-theme');
   const sessionSearch = el('session-search');
   const btnSideSettings = el('btn-side-settings');
-  const btnExpandAll = el('btn-expand-all');
-  const btnCollapseAll = el('btn-collapse-all');
+  const btnPanel = el('btn-panel');
+  const btnToggleGroups = el('btn-toggle-groups');
+  const toggleGroupsIcon = el('toggle-groups-icon');
   const closedSection = el('closed-section');
   const closedToggle = el('closed-toggle');
   const closedCount = el('closed-count');
@@ -177,13 +202,35 @@
   let eventsReconnectTimer = null;
   let eventsReconnectAttempt = 0;
 
-  // Git is only read for the composer footer (branch and diffstat); the
-  // changes/files/graph panels are gone.
+  // Workspace panel state (restored from 1ab2beb). workspaceSeq invalidates
+  // in-flight Git/files/graph responses when the selection changes.
+  let workspaceSeq = 0;
   let gitStatus = null;
   let gitStatusSeq = 0;
+  let filesList = [];
+  let filesTruncated = false;
+  let filesAvailable = true;
+  let filesReason = '';
+  let filesLoadedFor = null;
+  let gitLog = null;
+  let gitLogLimit = 200;
+  let gitLogLoading = false;
+  let gitSelectedPath = '';
+  let gitSelectedDiff = null;
+  let diffLoading = false;
+  let changesQuery = '';
+  let filesQuery = '';
+  let openDirs = new Set();
+  let openDirsFor = null;
+  let editorPath = '';
+  let editorFile = null;
+  let editorLoading = false;
+
+  // Layout sizes are browser-local, like the appearance settings.
+  const layoutKey = 'cms.layout.v1';
+  let layout = loadLayout();
 
   // Slash-command completion state.
-  let commandsSeq = 0;
   let commandsList = [];
   let commandMatches = [];
   let commandIndex = 0;
@@ -620,6 +667,24 @@
     }
     renderTabs();
     renderTerminals();
+    updateGroupToggle();
+  }
+
+  // updateGroupToggle keeps the single batch-collapse button in sync with the
+  // stored group state: right arrow when every project is collapsed, down
+  // arrow otherwise. Search temporarily forces groups open.
+  function updateGroupToggle() {
+    if (!btnToggleGroups) return;
+    const cwds = allProjectCwds();
+    const searching = !!sessionQuery.trim();
+    const allCollapsed = cwds.length > 0 && !searching &&
+      cwds.every((cwd) => collapsedGroups.has(cwd));
+    if (toggleGroupsIcon) toggleGroupsIcon.classList.toggle('collapsed', allCollapsed);
+    btnToggleGroups.disabled = cwds.length === 0;
+    const label = allCollapsed ? '全部展开' : '全部收起';
+    btnToggleGroups.title = label;
+    btnToggleGroups.setAttribute('aria-label', label);
+    btnToggleGroups.setAttribute('aria-expanded', allCollapsed ? 'false' : 'true');
   }
 
   // renderTabs draws the workspace tab strip. Every managed Session gets a tab.
@@ -974,9 +1039,7 @@
   // except its draft. The terminal itself is reset by the WebSocket scrollback
   // frame, so switching Sessions cannot mix output.
   function resetSessionState() {
-    gitStatus = null;
-    gitStatusSeq++;
-    commandsSeq++;
+    resetWorkspaceState();
     commandsList = [];
     commandMatches = [];
     commandIndex = 0;
@@ -1058,8 +1121,7 @@
     setKeybarEnabled(true);
     connect('managed', s.id);
     loadPermissions(s.id);
-    loadCommands(s.id);
-    loadGitStatus(s.id);
+    loadWorkspace();
     refreshComposerFromServer(s.id);
     requestAnimationFrame(() => {
       focusTerminal();
@@ -1068,6 +1130,7 @@
       if (sessionView.classList.contains('composer-overlay')) promptInput.focus();
     });
     closeDrawer();
+    closePanelDrawer();
   }
 
   // selectTerminal shows a plain shell. It reuses the same xterm adapter and
@@ -1095,6 +1158,7 @@
     connect('terminal', t.id);
     requestAnimationFrame(focusTerminal);
     closeDrawer();
+    closePanelDrawer();
   }
 
   function updateTerminalHeader(t) {
@@ -1149,11 +1213,11 @@
   // ---------- shell terminals ----------
 
   function renderTerminals() {
-    if (!terminalList) return;
-    terminalCount.textContent = String(terminals.length);
-    terminalList.textContent = '';
+    if (!rpTerminalList) return;
+    if (rpTermCount) rpTermCount.textContent = String(terminals.length);
+    rpTerminalList.textContent = '';
     if (!terminals.length) {
-      terminalList.appendChild(make('p', 'sidebar-empty', '没有终端'));
+      rpTerminalList.appendChild(make('p', 'sidebar-empty', '没有终端。点上方「+ 新建」创建一个。'));
       return;
     }
     for (const t of terminals) {
@@ -1170,7 +1234,7 @@
       const close = miniButton('✕', () => closeTerminalEntity(t));
       close.classList.add('term-close', 'danger');
       row.appendChild(close);
-      terminalList.appendChild(row);
+      rpTerminalList.appendChild(row);
     }
   }
 
@@ -1236,21 +1300,20 @@
   function allProjectCwds() {
     return groupSessions(allEntries()).map(([cwd]) => cwd);
   }
-  if (btnExpandAll) {
-    btnExpandAll.addEventListener('click', () => {
-      for (const cwd of allProjectCwds()) {
-        collapsedGroups.delete(cwd);
-        expandedGroups.add(cwd);
+  if (btnToggleGroups) {
+    btnToggleGroups.addEventListener('click', () => {
+      const cwds = allProjectCwds();
+      const allCollapsed = cwds.length > 0 &&
+        cwds.every((cwd) => collapsedGroups.has(cwd));
+      if (allCollapsed) {
+        for (const cwd of cwds) {
+          collapsedGroups.delete(cwd);
+          expandedGroups.add(cwd);
+        }
+      } else {
+        for (const cwd of cwds) collapsedGroups.add(cwd);
+        expandedGroups.clear();
       }
-      saveStoredSet(collapsedGroupsKey, collapsedGroups);
-      saveStoredSet(expandedGroupsKey, expandedGroups);
-      renderSidebar();
-    });
-  }
-  if (btnCollapseAll) {
-    btnCollapseAll.addEventListener('click', () => {
-      for (const cwd of allProjectCwds()) collapsedGroups.add(cwd);
-      expandedGroups.clear();
       saveStoredSet(collapsedGroupsKey, collapsedGroups);
       saveStoredSet(expandedGroupsKey, expandedGroups);
       renderSidebar();
@@ -1756,36 +1819,694 @@
 
   // ---------- composer metadata and actions ----------
 
-  // loadCommands fetches the slash-command list used by the composer popup.
-  async function loadCommands(id) {
-    const seq = ++commandsSeq;
+  // ---------- workspace panels: Git, files, graph ----------
+
+  function resetWorkspaceState() {
+    workspaceSeq++;
+    gitStatus = null;
+    gitStatusSeq++;
+    filesList = [];
+    filesTruncated = false;
+    filesAvailable = true;
+    filesReason = '';
+    filesLoadedFor = null;
+    gitLog = null;
+    gitLogLimit = 200;
+    gitLogLoading = false;
+    gitSelectedPath = '';
+    gitSelectedDiff = null;
+    diffLoading = false;
+    changesQuery = '';
+    filesQuery = '';
+    if (changesFilter) changesFilter.value = '';
+    if (filesFilter) filesFilter.value = '';
+    openDirs = new Set();
+    openDirsFor = null;
+    editorPath = '';
+    editorFile = null;
+    editorLoading = false;
+    commandsList = [];
+    commandMatches = [];
+    commandIndex = 0;
+    composerMeta = { model: '', permissionMode: '', contextTokens: 0, contextWindow: 0 };
+    hideCommandPopup();
+    if (changesFilesEl) renderChanges();
+    if (fileTreeEl) renderFiles();
+    if (graphBodyEl) renderGraph();
+    updateComposerMeta();
+    updateComposerFoot();
+  }
+
+  function currentWorkspaceId() {
+    return currentKind === 'managed' ? currentId : null;
+  }
+
+  function activeRightTab() {
+    const on = document.querySelector('.rp-tab.active');
+    return on ? on.dataset.rp : 'changes';
+  }
+
+  function loadWorkspace() {
+    const id = currentWorkspaceId();
+    if (!id) return;
+    const seq = workspaceSeq;
+    loadCommands(id, seq);
+    loadGitStatus(id, seq);
+    if (activeRightTab() === 'files') loadFiles(id, seq);
+    else if (activeRightTab() === 'graph') loadGraph(id, seq, false);
+  }
+
+  async function loadCommands(id, seq) {
     try {
       const res = await api('/api/sessions/' + encodeURIComponent(id) + '/commands');
-      if (currentId !== id || commandsSeq !== seq) return;
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
       commandsList = (res && res.commands) || [];
     } catch (err) {
       if (handleAuthError(err)) return;
-      if (currentId === id && commandsSeq === seq) commandsList = [];
+      if (currentWorkspaceId() === id && workspaceSeq === seq) commandsList = [];
     }
   }
 
-  // loadGitStatus feeds only the composer footer now; the right panel is gone.
-  async function loadGitStatus(idParam) {
-    const id = idParam || currentId;
+  async function loadGitStatus(idParam, seqParam) {
+    const id = idParam || currentWorkspaceId();
+    const seq = seqParam === undefined ? workspaceSeq : seqParam;
     if (!id) return;
     const req = ++gitStatusSeq;
     try {
       const st = await api('/api/sessions/' + encodeURIComponent(id) + '/git');
-      if (currentId !== id || req !== gitStatusSeq) return;
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq || req !== gitStatusSeq) return;
       gitStatus = st;
     } catch (err) {
       if (handleAuthError(err)) return;
-      if (currentId !== id || req !== gitStatusSeq) return;
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq || req !== gitStatusSeq) return;
       gitStatus = { available: false, reason: err.message, files: [] };
     }
-    if (currentId === id && req === gitStatusSeq) updateComposerFoot();
+    if (currentWorkspaceId() === id && workspaceSeq === seq && req === gitStatusSeq) {
+      renderChanges();
+      if (activeRightTab() === 'files') renderFiles();
+      updateComposerFoot();
+    }
   }
 
+  function statusByPath() {
+    const map = new Map();
+    const files = gitStatus && gitStatus.available ? gitStatus.files : [];
+    for (const f of files || []) map.set(f.path, f.status);
+    return map;
+  }
+
+  function fileIconClass(path) {
+    const ext = (path.split('.').pop() || '').toLowerCase();
+    const known = {
+      go: 'go', ts: 'ts', tsx: 'tsx', js: 'js', jsx: 'jsx', json: 'pkg',
+      md: 'md', css: 'css', html: 'html', sh: 'sh', py: 'py', yml: 'yml',
+      yaml: 'yml', toml: 'toml', mod: 'pkg', sum: 'pkg'
+    };
+    return 'file-icon ' + (known[ext] || 'txt');
+  }
+
+  function fileIconLabel(path) {
+    const ext = (path.split('.').pop() || '').toLowerCase();
+    const known = {
+      go: 'GO', ts: 'TS', tsx: 'TSX', js: 'JS', jsx: 'JSX', json: '{}',
+      md: 'MD', css: 'CSS', html: '<>', sh: 'SH', py: 'PY', yml: 'YML',
+      yaml: 'YML', toml: 'TML', mod: 'MOD', sum: 'SUM'
+    };
+    return known[ext] || '·';
+  }
+
+  // ---------- changes ----------
+
+  let diffSeq = 0;
+
+  async function loadDiff(path) {
+    const id = currentWorkspaceId();
+    if (!id) return;
+    const seq = ++diffSeq;
+    gitSelectedPath = path;
+    gitSelectedDiff = null;
+    diffLoading = true;
+    renderChanges();
+    try {
+      const d = await api('/api/sessions/' + encodeURIComponent(id) +
+        '/git/diff?path=' + encodeURIComponent(path));
+      if (seq !== diffSeq || currentWorkspaceId() !== id) return;
+      gitSelectedDiff = d;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (seq === diffSeq && currentWorkspaceId() === id) {
+        gitSelectedDiff = { available: false, reason: err.message, patch: '' };
+      }
+    } finally {
+      if (seq === diffSeq) {
+        diffLoading = false;
+        if (currentWorkspaceId() === id) renderChanges();
+      }
+    }
+  }
+
+  function renderChanges() {
+    if (!changesFilesEl) return;
+    if (!currentWorkspaceId()) {
+      if (rpChangesCount) rpChangesCount.textContent = '0';
+      if (rpChangesStat) rpChangesStat.textContent = '';
+      changesFilesEl.textContent = '';
+      changesFilesEl.appendChild(make('p', 'changes-empty', '选择一个托管会话查看 Git 变更。'));
+      if (diffHeadEl) {
+        diffHeadEl.textContent = '';
+        diffHeadEl.appendChild(make('span', 'rp-hint', 'Shell 终端没有托管会话的 Git 数据'));
+      }
+      if (diffCodeEl) diffCodeEl.textContent = '';
+      return;
+    }
+    const st = gitStatus;
+    const files = st && st.available && Array.isArray(st.files) ? st.files : [];
+    if (rpChangesCount) rpChangesCount.textContent = String(files.length);
+
+    if (rpChangesStat) {
+      if (!st) {
+        rpChangesStat.textContent = '读取中…';
+      } else if (!st.available) {
+        rpChangesStat.textContent = '';
+      } else if (!files.length) {
+        rpChangesStat.textContent = '0 files';
+      } else {
+        rpChangesStat.textContent = files.length + ' files';
+        rpChangesStat.appendChild(make('span', 'add', ' +' + (st.additions || 0)));
+        rpChangesStat.appendChild(make('span', 'del', ' -' + (st.deletions || 0)));
+      }
+    }
+
+    const q = changesQuery.trim().toLowerCase();
+    const visible = q ? files.filter((f) => f.path.toLowerCase().indexOf(q) >= 0) : files;
+    if (!visible.some((f) => f.path === gitSelectedPath)) {
+      gitSelectedPath = visible.length ? visible[0].path : '';
+      gitSelectedDiff = null;
+      if (gitSelectedPath && !diffLoading) loadDiff(gitSelectedPath);
+    }
+
+    changesFilesEl.textContent = '';
+    if (!st) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', '读取工作区变更…'));
+    } else if (!st.available) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', st.reason || '无法读取 Git 状态'));
+    } else if (!files.length) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', '工作区干净，没有未提交的变更。'));
+    } else if (!visible.length) {
+      changesFilesEl.appendChild(make('p', 'changes-empty', '没有匹配的文件。'));
+    } else {
+      for (const f of visible) {
+        const row = make('div', 'file-row' + (f.path === gitSelectedPath ? ' selected' : ''));
+        row.appendChild(make('span', 'file-status ' + f.status, f.status));
+        row.appendChild(make('span', fileIconClass(f.path), fileIconLabel(f.path)));
+        row.appendChild(make('span', 'file-name', f.path));
+        const stat = make('span', 'file-stat');
+        if (f.additions) stat.appendChild(make('span', 'add', '+' + f.additions));
+        if (f.deletions) stat.appendChild(make('span', 'del', ' -' + f.deletions));
+        if (f.binary) stat.appendChild(make('span', 'rp-hint', ' bin'));
+        row.appendChild(stat);
+        row.title = f.path;
+        row.addEventListener('click', () => loadDiff(f.path));
+        changesFilesEl.appendChild(row);
+      }
+    }
+    renderSelectedDiff();
+  }
+
+  function renderSelectedDiff() {
+    if (!diffHeadEl || !diffCodeEl) return;
+    diffHeadEl.textContent = '';
+    const code = document.createElement('code');
+    diffCodeEl.textContent = '';
+    diffCodeEl.appendChild(code);
+
+    if (!gitSelectedPath) {
+      diffHeadEl.appendChild(make('span', 'rp-hint', '选择左侧文件查看 diff'));
+      return;
+    }
+    const info = (gitStatus && gitStatus.available ? gitStatus.files : [])
+      .find((f) => f.path === gitSelectedPath);
+    diffHeadEl.appendChild(make('span', fileIconClass(gitSelectedPath), fileIconLabel(gitSelectedPath)));
+    diffHeadEl.appendChild(make('span', 'file-name', gitSelectedPath));
+    diffHeadEl.appendChild(make('span', 'rp-spacer'));
+    if (info) {
+      if (info.additions) diffHeadEl.appendChild(make('span', 'add', '+' + info.additions));
+      if (info.deletions) diffHeadEl.appendChild(make('span', 'del', '-' + info.deletions));
+    }
+
+    if (diffLoading) {
+      code.textContent = '读取 diff…';
+      return;
+    }
+    const d = gitSelectedDiff;
+    if (!d) return;
+    if (!d.available) {
+      code.textContent = d.reason || '无法读取 diff';
+      return;
+    }
+    if (d.binary) {
+      code.textContent = '二进制文件，无法显示 diff。';
+      return;
+    }
+    const lines = (d.patch || '').split('\n');
+    if (lines.length === 1 && lines[0] === '') {
+      code.textContent = '没有可显示的 diff。';
+      return;
+    }
+    const cap = 4000;
+    lines.slice(0, cap).forEach((line) => {
+      let cls = 'diff-line';
+      if (line.indexOf('@@') === 0) cls += ' hunk';
+      else if (line.indexOf('+') === 0 && line.indexOf('+++') !== 0) cls += ' add-line';
+      else if (line.indexOf('-') === 0 && line.indexOf('---') !== 0) cls += ' del-line';
+      else if (line.indexOf('diff --git') === 0 || line.indexOf('index ') === 0 ||
+               line.indexOf('--- ') === 0 || line.indexOf('+++ ') === 0 ||
+               line.indexOf('new file') === 0 || line.indexOf('deleted file') === 0)
+        cls += ' meta';
+      code.appendChild(make('div', cls, line === '' ? ' ' : line));
+    });
+    if (lines.length > cap || d.truncated) {
+      code.appendChild(make('div', 'meta', '…（diff 内容已截断）'));
+    }
+  }
+
+  // ---------- files ----------
+
+  async function loadFiles(idParam, seqParam) {
+    const id = idParam || currentWorkspaceId();
+    const seq = seqParam === undefined ? workspaceSeq : seqParam;
+    if (!id) return;
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/files');
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      filesAvailable = !res || res.available !== false;
+      filesReason = (res && res.reason) || '';
+      filesList = (res && res.files) || [];
+      filesTruncated = !!(res && res.truncated);
+      filesLoadedFor = id;
+      if (editorPath && filesList.indexOf(editorPath) < 0) {
+        editorPath = '';
+        editorFile = null;
+      }
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      filesAvailable = false;
+      filesReason = err.message;
+      filesList = [];
+      filesLoadedFor = id;
+    }
+    renderFiles();
+  }
+
+  function buildFileRoot() {
+    const root = { dirs: new Map(), files: [] };
+    for (const path of filesList) {
+      const parts = path.split('/');
+      let node = root;
+      for (let i = 0; i < parts.length; i++) {
+        if (i === parts.length - 1) {
+          node.files.push({ name: parts[i], path });
+        } else {
+          if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { dirs: new Map(), files: [] });
+          node = node.dirs.get(parts[i]);
+        }
+      }
+    }
+    return root;
+  }
+
+  function renderFiles() {
+    if (!fileTreeEl) return;
+    const status = statusByPath();
+    fileTreeEl.textContent = '';
+    if (editorTabEl) editorTabEl.textContent = editorPath || '未选择文件';
+
+    if (!currentWorkspaceId()) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', '选择一个托管会话查看文件。'));
+      if (editorCrumbEl) editorCrumbEl.textContent = '';
+      if (editorCodeEl) {
+        const code = document.createElement('code');
+        code.textContent = 'Shell 终端没有托管会话的文件列表。';
+        editorCodeEl.textContent = '';
+        editorCodeEl.appendChild(code);
+      }
+      return;
+    }
+
+    if (filesLoadedFor !== currentId) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', '读取文件列表…'));
+      renderEditor();
+      return;
+    }
+    if (!filesAvailable) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', filesReason || '无法读取文件列表'));
+      renderEditor();
+      return;
+    }
+
+    const q = filesQuery.trim().toLowerCase();
+    if (q) {
+      const matches = filesList.filter((p) => p.toLowerCase().indexOf(q) >= 0).slice(0, 500);
+      if (!matches.length) fileTreeEl.appendChild(make('p', 'changes-empty', '没有匹配的文件。'));
+      for (const path of matches) {
+        const row = make('div', 'tree-row file' + (path === editorPath ? ' active' : ''));
+        row.appendChild(make('span', fileIconClass(path), fileIconLabel(path)));
+        row.appendChild(make('span', 'file-name', path));
+        const st = status.get(path);
+        if (st) row.appendChild(make('span', 'tree-status ' + st, st));
+        row.title = path;
+        row.addEventListener('click', () => loadEditorFile(path));
+        fileTreeEl.appendChild(row);
+      }
+      return;
+    }
+
+    const root = buildFileRoot();
+    if (openDirsFor !== currentId) {
+      openDirsFor = currentId;
+      // Open the top level so the list is useful immediately; deeper folders
+      // stay collapsed for large repositories.
+      openDirs = new Set(root.dirs.keys());
+    }
+    renderTreeChildren(root, 0, '', status);
+    if (filesTruncated) {
+      fileTreeEl.appendChild(make('p', 'changes-empty', '文件过多，只显示前 ' + filesList.length + ' 个。'));
+    }
+    renderEditor();
+  }
+
+  function renderTreeChildren(node, depth, prefix, status) {
+    const dirs = Array.from(node.dirs.keys()).sort();
+    for (const name of dirs) {
+      const path = prefix ? prefix + '/' + name : name;
+      const open = openDirs.has(path);
+      const row = make('div', 'tree-row dir' + (open ? ' open' : ''));
+      row.style.paddingLeft = (8 + depth * 14) + 'px';
+      row.appendChild(make('span', 'tree-caret', open ? '⌄' : '›'));
+      row.appendChild(make('span', 'tree-icon dir'));
+      row.appendChild(make('span', 'tree-name', name));
+      row.addEventListener('click', () => {
+        if (open) openDirs.delete(path);
+        else openDirs.add(path);
+        renderFiles();
+      });
+      fileTreeEl.appendChild(row);
+      if (open) renderTreeChildren(node.dirs.get(name), depth + 1, path, status);
+    }
+    const files = node.files.slice().sort((a, b) => a.name.localeCompare(b.name));
+    for (const f of files) {
+      const row = make('div', 'tree-row file' + (f.path === editorPath ? ' active' : ''));
+      row.style.paddingLeft = (20 + depth * 14) + 'px';
+      row.appendChild(make('span', fileIconClass(f.path), fileIconLabel(f.path)));
+      row.appendChild(make('span', 'tree-name', f.name));
+      const st = status.get(f.path);
+      if (st) row.appendChild(make('span', 'tree-status ' + st, st));
+      row.title = f.path;
+      row.addEventListener('click', () => loadEditorFile(f.path));
+      fileTreeEl.appendChild(row);
+    }
+  }
+
+  async function loadEditorFile(path) {
+    const id = currentWorkspaceId();
+    if (!id) return;
+    editorPath = path;
+    editorFile = null;
+    editorLoading = true;
+    renderFiles();
+    try {
+      const f = await api('/api/sessions/' + encodeURIComponent(id) +
+        '/file?path=' + encodeURIComponent(path));
+      if (currentWorkspaceId() !== id || editorPath !== path) return;
+      editorFile = f;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() === id && editorPath === path) {
+        editorFile = { available: false, reason: err.message, content: '' };
+      }
+    } finally {
+      if (currentWorkspaceId() === id && editorPath === path) {
+        editorLoading = false;
+        renderEditor();
+      }
+    }
+  }
+
+  function renderEditor() {
+    if (!editorCodeEl) return;
+    if (editorTabEl) editorTabEl.textContent = editorPath || '未选择文件';
+    if (editorCrumbEl) {
+      editorCrumbEl.textContent = editorPath || '';
+      editorCrumbEl.title = editorPath || '';
+    }
+    const code = document.createElement('code');
+    editorCodeEl.textContent = '';
+    editorCodeEl.appendChild(code);
+
+    if (!editorPath) {
+      code.textContent = '从左侧选择文件查看内容（只读）。';
+      return;
+    }
+    if (editorLoading) {
+      code.textContent = '读取文件…';
+      return;
+    }
+    const f = editorFile;
+    if (!f) return;
+    if (!f.available) {
+      code.textContent = f.reason || '无法读取文件';
+      return;
+    }
+    if (f.binary) {
+      code.textContent = '二进制文件，无法显示内容。';
+      return;
+    }
+    const lines = (f.content || '').split('\n');
+    const cap = 5000;
+    lines.slice(0, cap).forEach((line, i) => {
+      const row = make('div', 'code-line');
+      row.appendChild(make('span', 'ln', String(i + 1)));
+      row.appendChild(document.createTextNode(line === '' ? ' ' : line));
+      code.appendChild(row);
+    });
+    if (lines.length > cap || f.truncated) {
+      code.appendChild(make('div', 'changes-empty', '…（文件内容已截断）'));
+    }
+  }
+
+  // ---------- graph ----------
+
+  async function loadGraph(idParam, seqParam, more) {
+    const id = idParam || currentWorkspaceId();
+    const seq = seqParam === undefined ? workspaceSeq : seqParam;
+    if (!id || gitLogLoading) return;
+    const limit = more ? Math.min(500, gitLogLimit + 200) : gitLogLimit;
+    gitLogLoading = true;
+    renderGraph();
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/git/log?limit=' + limit);
+      if (currentWorkspaceId() !== id || workspaceSeq !== seq) return;
+      gitLog = res || { available: false, reason: '没有返回提交图', commits: [] };
+      if (res && res.available) gitLogLimit = limit;
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      if (currentWorkspaceId() === id && workspaceSeq === seq) {
+        gitLog = { available: false, reason: err.message, commits: [] };
+      }
+    } finally {
+      gitLogLoading = false;
+      if (currentWorkspaceId() === id && workspaceSeq === seq) renderGraph();
+    }
+  }
+
+  function layoutGraph(commits) {
+    const LANE_COLORS = 8;
+    let lanes = [];
+    let next = 0;
+    const rows = [];
+    for (const c of commits) {
+      const input = lanes;
+      let col = input.findIndex((l) => l.hash === c.hash);
+      let color;
+      const tip = col < 0;
+      if (tip) {
+        col = input.length;
+        color = next++ % LANE_COLORS;
+      } else {
+        color = input[col].color;
+      }
+      const output = [];
+      const edges = [];
+      const through = [];
+      let first = -1;
+      input.forEach((l, i) => {
+        if (l.hash === c.hash) {
+          through.push(-1);
+          if (i === col && c.parents && c.parents[0]) {
+            first = output.push({ hash: c.parents[0], color }) - 1;
+          }
+        } else {
+          through.push(output.push(l) - 1);
+        }
+      });
+      if (tip && c.parents && c.parents[0]) {
+        first = output.push({ hash: c.parents[0], color }) - 1;
+      }
+      const parents = c.parents || [];
+      parents.forEach((p, k) => {
+        if (k === 0) {
+          edges.push(first);
+          return;
+        }
+        let at = output.findIndex((l) => l.hash === p);
+        if (at < 0) at = output.push({ hash: p, color: next++ % LANE_COLORS }) - 1;
+        edges.push(at);
+      });
+      rows.push({ col, color, input, output, edges, through });
+      lanes = output;
+    }
+    return rows;
+  }
+
+  function graphCell(row, head, height) {
+    const W = 14;
+    const mid = height / 2;
+    const x = (i) => W / 2 + i * W;
+    const width = Math.max(row.input.length, row.output.length, row.col + 1, 1) * W;
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'graph-cell');
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    const byColor = new Map();
+    const add = (color, d) => {
+      if (!d) return;
+      byColor.set(color, (byColor.get(color) || '') + d);
+    };
+    const curve = (i, j) =>
+      'M ' + x(i) + ' 0 C ' + x(i) + ' ' + mid + ', ' + x(j) + ' ' + mid + ', ' + x(j) + ' ' + height;
+
+    row.input.forEach((lane, i) => {
+      const through = row.through[i];
+      add(lane.color, through < 0
+        ? 'M ' + x(i) + ' 0 L ' + x(row.col) + ' ' + mid
+        : curve(i, through));
+    });
+    row.edges.forEach((j) => {
+      if (j === undefined || j === null || j < 0) return;
+      const lane = row.output[j];
+      if (!lane) return;
+      add(lane.color, 'M ' + x(row.col) + ' ' + mid + ' L ' + x(j) + ' ' + height);
+    });
+    byColor.forEach((d, color) => {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', 'var(--graph-' + ((color % 8) + 1) + ')');
+      path.setAttribute('stroke-width', '1.5');
+      svg.appendChild(path);
+    });
+    const nodeColor = 'var(--graph-' + ((row.color % 8) + 1) + ')';
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', String(x(row.col)));
+    circle.setAttribute('cy', String(mid));
+    circle.setAttribute('r', head ? '4.5' : '3.5');
+    circle.setAttribute('fill', head ? 'var(--panel)' : nodeColor);
+    circle.setAttribute('stroke', nodeColor);
+    circle.setAttribute('stroke-width', '1.5');
+    svg.appendChild(circle);
+    if (head) {
+      const dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', String(x(row.col)));
+      dot.setAttribute('cy', String(mid));
+      dot.setAttribute('r', '1.8');
+      dot.setAttribute('fill', nodeColor);
+      svg.appendChild(dot);
+    }
+    return svg;
+  }
+
+  function refChips(refs) {
+    const frag = document.createDocumentFragment();
+    const list = refs || [];
+    const hasHead = list.indexOf('HEAD') >= 0;
+    const names = list.filter((r) => r !== 'HEAD');
+    const headAttached = hasHead && names.length > 0;
+    if (hasHead && !headAttached) {
+      frag.appendChild(make('span', 'graph-ref head', 'HEAD'));
+    }
+    names.forEach((ref, i) => {
+      let label = ref;
+      let cls = 'graph-ref';
+      if (ref.indexOf('refs/heads/') === 0) {
+        label = ref.slice('refs/heads/'.length);
+        cls += ' local';
+      } else if (ref.indexOf('refs/remotes/') === 0) {
+        label = ref.slice('refs/remotes/'.length);
+        cls += ' remote';
+      } else if (ref.indexOf('refs/tags/') === 0) {
+        label = ref.slice('refs/tags/'.length);
+        cls += ' tag';
+      } else if (ref.indexOf('refs/') === 0) {
+        label = ref.slice('refs/'.length);
+        cls += ' tag';
+      }
+      if (headAttached && i === 0) cls += ' head';
+      const chip = make('span', cls, label);
+      chip.title = ref;
+      frag.appendChild(chip);
+    });
+    return frag;
+  }
+
+  function renderGraph() {
+    if (!graphBodyEl) return;
+    graphBodyEl.textContent = '';
+    const log = gitLog;
+    if (graphStatEl) {
+      graphStatEl.textContent = log && log.available
+        ? log.commits.length + (log.hasMore ? '+' : '') + ' commits'
+        : '';
+    }
+    if (!log) {
+      graphBodyEl.appendChild(make('p', 'graph-empty', '读取提交图…'));
+      return;
+    }
+    if (!log.available) {
+      graphBodyEl.appendChild(make('p', 'graph-empty', log.reason || '无法读取提交图'));
+      return;
+    }
+    if (!log.commits.length) {
+      graphBodyEl.appendChild(make('p', 'graph-empty', '这个仓库还没有提交。'));
+      return;
+    }
+    const rows = layoutGraph(log.commits);
+    log.commits.forEach((c, i) => {
+      const row = make('div', 'graph-row');
+      row.appendChild(graphCell(rows[i], (c.refs || []).indexOf('HEAD') >= 0, 28));
+      row.appendChild(refChips(c.refs));
+      row.appendChild(make('code', 'graph-hash', c.short));
+      row.appendChild(make('span', 'graph-subject', c.subject));
+      row.appendChild(make('span', 'graph-author', c.author));
+      const time = make('span', 'graph-time', relativeTime(c.time * 1000));
+      time.title = new Date(c.time * 1000).toLocaleString();
+      row.appendChild(time);
+      row.title = c.hash;
+      graphBodyEl.appendChild(row);
+    });
+    if (log.hasMore) {
+      const more = make('button', 'graph-more',
+        gitLogLimit >= 500 ? '已到 500 条上限' : '加载更多');
+      more.type = 'button';
+      more.disabled = gitLogLimit >= 500;
+      if (gitLogLimit < 500) {
+        more.addEventListener('click', () => loadGraph(null, undefined, true));
+      }
+      graphBodyEl.appendChild(more);
+    }
+  }
 
   function modeLabel(mode) {
     const m = String(mode || '').toLowerCase();
@@ -2151,6 +2872,189 @@
     scheduleFit(0);
   }
 
+  // ---------- right panel: layout, visibility, tabs ----------------
+
+  function loadLayout() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(layoutKey));
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveLayout() {
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(layout));
+    } catch (e) { /* storage unavailable: sizes last for this page only */ }
+  }
+
+  function clampRPSize(width) {
+    const stageW = stageEl ? stageEl.clientWidth : window.innerWidth;
+    const max = Math.max(320, stageW - 360);
+    return Math.max(320, Math.min(width, max));
+  }
+
+  function applyLayoutSizes() {
+    if (!rightPanel) return;
+    if (window.innerWidth > 1023 && layout.rpWidth) {
+      const w = clampRPSize(layout.rpWidth);
+      rightPanel.style.flexBasis = w + 'px';
+      rightPanel.style.width = w + 'px';
+    } else if (window.innerWidth > 1023) {
+      rightPanel.style.flexBasis = '';
+      rightPanel.style.width = '';
+    }
+  }
+
+  function applyLayout() {
+    if (!rightPanel) return;
+    applyLayoutSizes();
+    if (window.innerWidth <= 1023) {
+      rightPanel.style.flexBasis = '';
+      rightPanel.style.width = '';
+    }
+    scheduleFit(0);
+  }
+
+  function startSplitterDrag(ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    ev.preventDefault();
+    const stageRight = stageEl ? stageEl.getBoundingClientRect().right : window.innerWidth;
+    document.body.classList.add('resizing', 'resizing-rp');
+    const move = (e) => {
+      layout.rpWidth = clampRPSize(stageRight - e.clientX - 5);
+      applyLayoutSizes();
+      scheduleFit(120);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.classList.remove('resizing', 'resizing-rp');
+      saveLayout();
+      scheduleFit(0);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+  }
+
+  if (rpSplitter) {
+    rpSplitter.addEventListener('pointerdown', startSplitterDrag);
+    rpSplitter.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      const current = rightPanel.getBoundingClientRect().width;
+      layout.rpWidth = clampRPSize(current + (ev.key === 'ArrowLeft' ? 24 : -24));
+      applyLayoutSizes();
+      saveLayout();
+      scheduleFit(0);
+    });
+    rpSplitter.addEventListener('dblclick', () => {
+      delete layout.rpWidth;
+      saveLayout();
+      applyLayout();
+    });
+  }
+
+  // applyPanelVisibility hides the right panel only on desktop widths. Below
+  // 1024px it is a drawer opened from the titlebar, so it must never be hidden
+  // permanently by the desktop preference.
+  function applyPanelVisibility() {
+    if (!stageEl || !rightPanel) return;
+    const desktop = window.innerWidth > 1023;
+    stageEl.classList.toggle('panel-hidden', desktop && !panelVisible);
+    if (!desktop) stageEl.classList.remove('panel-hidden');
+    if (btnPanel) {
+      const shown = desktop ? panelVisible : rightPanel.classList.contains('open');
+      btnPanel.setAttribute('aria-pressed', shown ? 'true' : 'false');
+      btnPanel.title = shown ? '隐藏文件 / Git / 终端面板' : '显示文件 / Git / 终端面板';
+    }
+  }
+
+  function closePanelDrawer() {
+    if (!rightPanel) return;
+    rightPanel.classList.remove('open');
+    applyPanelVisibility();
+  }
+
+  if (btnPanel) {
+    btnPanel.addEventListener('click', () => {
+      if (window.innerWidth <= 1023) {
+        rightPanel.classList.toggle('open');
+        applyPanelVisibility();
+        return;
+      }
+      panelVisible = !panelVisible;
+      applyPanelVisibility();
+      scheduleFit(0);
+    });
+  }
+  if (btnPanelClose) {
+    btnPanelClose.addEventListener('click', () => {
+      if (window.innerWidth <= 1023) {
+        closePanelDrawer();
+        return;
+      }
+      panelVisible = false;
+      applyPanelVisibility();
+      scheduleFit(0);
+    });
+  }
+
+  function resetPanelScroll() {
+    if (changesFilesEl) changesFilesEl.scrollTop = 0;
+    if (fileTreeEl) fileTreeEl.scrollTop = 0;
+    if (diffCodeEl) diffCodeEl.scrollTop = 0;
+    if (editorCodeEl) editorCodeEl.scrollTop = 0;
+    if (graphBodyEl) graphBodyEl.scrollTop = 0;
+  }
+
+  for (const tab of document.querySelectorAll('.rp-tab')) {
+    tab.addEventListener('click', () => {
+      for (const t of document.querySelectorAll('.rp-tab')) {
+        const on = t === tab;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+      }
+      for (const view of document.querySelectorAll('.rp-view')) {
+        view.classList.toggle('hidden', view.id !== 'rp-' + tab.dataset.rp);
+      }
+      resetPanelScroll();
+      const id = currentWorkspaceId();
+      if (tab.dataset.rp === 'terminal') {
+        renderTerminals();
+        return;
+      }
+      if (!id) {
+        resetWorkspaceState();
+        return;
+      }
+      if (tab.dataset.rp === 'files') loadFiles(id, workspaceSeq);
+      else if (tab.dataset.rp === 'graph') loadGraph(id, workspaceSeq, false);
+      else loadGitStatus(id, workspaceSeq);
+    });
+  }
+
+  if (rpRefresh) rpRefresh.addEventListener('click', () => loadGitStatus());
+  if (rpFilesRefresh) rpFilesRefresh.addEventListener('click', () => loadFiles());
+  if (rpGraphRefresh) rpGraphRefresh.addEventListener('click', () => loadGraph(null, undefined, false));
+  if (changesFilter) {
+    changesFilter.addEventListener('input', () => {
+      changesQuery = changesFilter.value;
+      renderChanges();
+    });
+  }
+  if (filesFilter) {
+    filesFilter.addEventListener('input', () => {
+      filesQuery = filesFilter.value;
+      renderFiles();
+    });
+  }
+  if (rpNewTerminal) rpNewTerminal.addEventListener('click', createTerminal);
+
+  applyPanelVisibility();
+  applyLayout();
+
   // ---------- composer chips ----------
 
   if (chipMode) {
@@ -2334,6 +3238,15 @@
     updateCommandPopup();
   });
   promptInput.addEventListener('keydown', (ev) => {
+    // Ctrl+Enter / Cmd+Enter inserts a newline, matching terminals where
+    // Enter alone sends and Ctrl+Enter is the multi-line escape.
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+      ev.preventDefault();
+      promptInput.setRangeText('\n', promptInput.selectionStart, promptInput.selectionEnd, 'end');
+      autoGrowPrompt();
+      saveDraft();
+      return;
+    }
     if (!commandPop.classList.contains('hidden')) {
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
@@ -2487,7 +3400,10 @@
         noteTuiPickerInput(bytes);
         sendInput(bytes);
       },
-      onResize: () => scheduleFit(150)
+      onResize: () => scheduleFit(150),
+      // Ctrl+Shift+C / Cmd+C / Ctrl+C with a selection copy the terminal's
+      // own selection instead of sending ^C to the PTY.
+      onCopy: (text) => copyTextToClipboard(text)
     });
   }
 
@@ -2666,25 +3582,60 @@
     flashCopyStatus(ok ? '已复制' : '复制失败', ok);
   }
 
+  function copyTextToClipboard(text) {
+    const clean = String(text || '').replace(/\s+$/, '');
+    if (!clean) return false;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(clean).then(
+        () => flashCopyStatus('已复制', true),
+        () => legacyCopy(clean)
+      );
+    } else {
+      legacyCopy(clean);
+    }
+    return true;
+  }
+
   function copyTerminalText() {
     if (!termAdapter) return;
     // A selection is what the user pointed at; otherwise copy what is on
     // screen. Rows clipped below the pane (the TUI input strip) are left out.
     const skip = sessionView.classList.contains('composer-overlay') ? TUI_CLIP_ROWS : 0;
-    const text = (termAdapter.selectionText() || termAdapter.visibleText(skip) || '')
-      .replace(/\s+$/, '');
-    if (!text) return;
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text).then(
-        () => flashCopyStatus('已复制', true),
-        () => legacyCopy(text)
-      );
-    } else {
-      legacyCopy(text);
-    }
+    copyTextToClipboard(termAdapter.selectionText() || termAdapter.visibleText(skip));
   }
 
   btnCopyTerm.addEventListener('click', copyTerminalText);
+
+  // Right-click on a selection offers Copy. Without a selection the browser's
+  // own menu stays, so the terminal's other actions are not taken away.
+  function hideTermMenu() {
+    if (termMenu) termMenu.classList.add('hidden');
+  }
+  if (termMenuCopy) {
+    termMenuCopy.addEventListener('click', () => {
+      if (termAdapter) copyTextToClipboard(termAdapter.selectionText());
+      hideTermMenu();
+    });
+  }
+  termEl.addEventListener('contextmenu', (ev) => {
+    if (!termAdapter || !termAdapter.hasSelection()) return;
+    const text = termAdapter.selectionText();
+    if (!text || !text.trim()) return;
+    ev.preventDefault();
+    if (termMenu) {
+      const left = Math.min(ev.clientX, window.innerWidth - 150);
+      const top = Math.min(ev.clientY, window.innerHeight - 48);
+      termMenu.style.left = Math.max(8, left) + 'px';
+      termMenu.style.top = Math.max(8, top) + 'px';
+      termMenu.classList.remove('hidden');
+    }
+  });
+  document.addEventListener('click', (ev) => {
+    if (termMenu && !termMenu.classList.contains('hidden') && !termMenu.contains(ev.target)) {
+      hideTermMenu();
+    }
+  });
+  termEl.addEventListener('scroll', hideTermMenu, true);
 
   // With the TUI input covered, clicking the terminal must not move keyboard
   // focus into the hidden input; the composer stays the input. A native TUI
@@ -3094,8 +4045,11 @@
 
   window.addEventListener('resize', () => {
     applySidebarVisibility();
+    applyPanelVisibility();
+    applyLayoutSizes();
     scheduleFit(150);
     if (window.innerWidth > 720) closeDrawer();
+    if (window.innerWidth > 1023) closePanelDrawer();
   });
 
   if ('matchMedia' in window) {
