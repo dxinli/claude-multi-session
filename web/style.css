@@ -2118,14 +2118,79 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
 
 .rp-hint { color: var(--faint); font-size: 10.5px; }
 
-/* Shell terminals live in the right panel now. */
-.right-panel .terminal-list {
-  flex: 1;
-  max-height: none;
-  overflow-y: auto;
-  padding: 4px 6px 8px;
+/* Standalone shells live in the right panel as tabs, one xterm below. */
+.rp-term-tabs {
+  flex: 0 0 auto;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line-soft);
 }
-.rp-terminal-hint { padding: 0 12px 10px; line-height: 1.5; }
+.rp-term-tab-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rp-term-tab-list::-webkit-scrollbar { display: none; }
+.rp-term-tab {
+  flex: 0 0 auto;
+  max-width: 170px;
+  display: flex;
+  align-items: center;
+  padding-left: 4px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.rp-term-tab:hover { background: var(--accent-dim); }
+.rp-term-tab.active { background: var(--panel-2); color: var(--text); }
+.rp-term-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+.rp-term-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp-term-close {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  margin: 0 2px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1;
+}
+.rp-term-close:hover { background: var(--panel); color: var(--danger); }
+.rp-term-new { flex: 0 0 auto; }
+.rp-term-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 4px 0 0 6px;
+  background: var(--panel);
+}
+.rp-term-host .xterm { height: 100%; }
+.rp-terminal-hint { padding: 10px 12px; line-height: 1.5; }
 
 /* Terminal selection context menu. */
 .term-menu {

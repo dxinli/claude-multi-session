@@ -139,7 +139,6 @@
             </svg>
             <span>Settings</span>
           </button>
-          <span id="claude-version-side" class="claude-version">claude …</span>
         </footer>
       </aside>
 
@@ -404,13 +403,12 @@
             </div>
 
             <div id="rp-terminal" class="rp-view hidden">
-              <div class="rp-bar">
-                <span class="rp-title">Terminal</span>
-                <span class="rp-spacer"></span>
-                <button id="rp-new-terminal" class="mini" type="button" title="新建终端">+ 新建</button>
+              <div class="rp-term-tabs">
+                <div id="rp-terminal-tabs" class="rp-term-tab-list" role="tablist" aria-label="终端标签"></div>
+                <button id="rp-new-terminal" class="mini rp-term-new" type="button" title="新建终端">+ 新建</button>
               </div>
-              <nav id="rp-terminal-list" class="terminal-list rp-terminal-list" aria-label="终端列表"></nav>
-              <p class="rp-hint rp-terminal-hint">点击终端在主区打开；关闭会终止 shell。</p>
+              <div id="rp-terminal-host" class="rp-term-host"></div>
+              <p id="rp-terminal-empty" class="rp-hint rp-terminal-hint">没有终端。点「+ 新建」创建一个；Session 的终端请从会话标签进入。</p>
             </div>
           </aside>
         </div>
