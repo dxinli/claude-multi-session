@@ -509,10 +509,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   max-height: 42vh;
   overflow-y: auto;
   margin: 8px 12px 0;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  background: var(--panel);
 }
 .permission-cards {
   display: flex;
@@ -1476,6 +1476,7 @@ button.cwd-head:hover { background: var(--accent-dim); }
   min-height: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -1630,6 +1631,9 @@ button.cwd-head:hover { background: var(--accent-dim); }
 .dock-label { font-size: 10.5px; color: var(--faint); padding: 2px 6px; border-radius: 4px; background: var(--panel-2); }
 .term-tabs .pane-search { margin-left: auto; }
 .term-tabs .pane-search input { width: 150px; height: 22px; font-size: 11px; }
+.term-action { display: inline-flex; align-items: center; padding: 2px 5px; }
+.copy-status { color: var(--ok); font-size: 10.5px; }
+.copy-status.error { color: var(--danger); }
 
 /* ---------- responsive ---------- */
 
@@ -1959,7 +1963,37 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
   min-height: 0;
   background: var(--term-bg);
 }
-.terminal-main .keybar { border-top: 1px solid var(--line-soft); }
+
+/* The composer dock carries everything under the terminal: Key Bar, hooks
+   hint, permission cards and the Composer. */
+.composer-dock {
+  flex: 0 0 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.composer-dock .keybar {
+  border-top: 1px solid var(--line-soft);
+  padding-bottom: 4px;
+}
+
+/* composer-overlay keeps the TUI's own input box out of view: the grid is
+   fitted a few rows taller than the pane and the extra bottom rows are
+   clipped, so the transcript above it is not covered. --term-clip is set
+   from the terminal's measured row height. */
+.session-view.composer-overlay .terminal-main {
+  position: relative;
+  overflow: hidden;
+}
+.session-view.composer-overlay .terminal-main #terminal {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  right: 0;
+  bottom: calc(-1 * var(--term-clip, 0px));
+}
 
 .closed-section {
   flex: 0 0 auto;
@@ -2018,7 +2052,7 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
 
 @media (max-width: 720px) {
   .empty-state { padding: 16px; }
-  .terminal-main .keybar { display: flex; }
+  .composer-dock .keybar { display: flex; }
   .closed-list { max-height: 26vh; }
 }
 

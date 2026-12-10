@@ -101,6 +101,27 @@
         if (direction < 0) searchAddon.findPrevious(query, { incremental: true });
         else searchAddon.findNext(query, { incremental: true });
       },
+      // Text the user selected, for the copy button.
+      selectionText() { return term.getSelection(); },
+      // What is on screen right now, including wrapped rows. skipBottom leaves
+      // out rows the page keeps clipped below the visible pane. Used when
+      // nothing is selected, which is the common case for TUIs with mouse
+      // reporting.
+      visibleText(skipBottom) {
+        const buf = term.buffer.active;
+        const rows = Math.max(0, term.rows - (skipBottom || 0));
+        const lines = [];
+        for (let y = buf.viewportY; y < buf.viewportY + rows; y++) {
+          const line = buf.getLine(y);
+          if (line) lines.push(line.translateToString(true));
+        }
+        return lines.join('\n');
+      },
+      // Height of one character cell, used to size the clipped TUI input strip.
+      cellHeight() {
+        const screen = term.element && term.element.querySelector('.xterm-screen');
+        return screen && term.rows ? screen.clientHeight / term.rows : 0;
+      },
       // Convenience aliases used by the page.
       fit: fitTerminal,
       reset() { term.reset(); },

@@ -111,6 +111,9 @@
   const termSearchNext = el('term-search-next');
   const keybar = el('keybar');
   const ctrlLatch = el('key-ctrl');
+  const btnCopyTerm = el('btn-copy-term');
+  const copyStatus = el('copy-status');
+  const btnTuiInput = el('btn-tui-input');
 
   // ---------- state ----------
 
@@ -132,6 +135,19 @@
   // managed Sessions.
   let sessionQuery = '';
   let panelVisible = true;
+
+  // Composer cover hides the TUI's own input box behind the composer dock.
+  // It is a per-browser preference; the header toggle reveals the TUI input
+  // temporarily for dialogs that only exist there (AskUserQuestion).
+  const COMPOSER_COVER_KEY = 'cms.composerCover.v1';
+  // Rows of the TUI grid kept below the pane: the input box and its status
+  // line, so the composer can replace them without covering the transcript.
+  const TUI_CLIP_ROWS = 5;
+  let composerCover = loadComposerCover();
+  // Sent prompts, keyed by currentKey, for ↑/↓ recall in the composer.
+  const promptHistory = new Map();
+  let historyIndex = -1;
+  let historyDraft = '';
 
   let socket = null;
   let inReplay = false;
@@ -790,8 +806,48 @@
     }
   }
 
+  function loadComposerCover() {
+    try {
+      const saved = localStorage.getItem(COMPOSER_COVER_KEY);
+      return saved === null ? true : saved === '1';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  // updateClipHeight sizes the hidden strip from the terminal's measured row
+  // height, so the offset follows the font-size setting.
+  function updateClipHeight() {
+    if (!sessionView.classList.contains('composer-overlay') || !termAdapter) {
+      terminalPane.style.removeProperty('--term-clip');
+      return;
+    }
+    const cell = termAdapter.cellHeight();
+    if (!cell) return;
+    terminalPane.style.setProperty('--term-clip', (cell * TUI_CLIP_ROWS).toFixed(1) + 'px');
+  }
+
+  // applyComposerCover hides the TUI's input area below the pane. The dock
+  // carries the composer, Key Bar and permission cards; revealing restores the
+  // normal fit so the TUI's own input box and dialogs are visible.
+  function applyComposerCover() {
+    const want = currentKind === 'managed' && composerCover;
+    const had = sessionView.classList.contains('composer-overlay');
+    sessionView.classList.toggle('composer-overlay', want);
+    btnTuiInput.classList.toggle('hidden', currentKind !== 'managed');
+    btnTuiInput.textContent = composerCover ? '显示输入区' : '覆盖输入区';
+    btnTuiInput.title = composerCover
+      ? '显示 TUI 输入框（权限弹窗 / 选项界面）'
+      : '用 Composer 覆盖 TUI 输入框';
+    updateClipHeight();
+    if (had !== want && terminalVisible()) {
+      requestAnimationFrame(doFit);
+    }
+  }
+
   function updateHeader(s) {
     sessionView.classList.remove('terminal-mode');
+    applyComposerCover();
     btnCloseTerminal.classList.add('hidden');
     terminalLabel.textContent = 'claude';
     titleEl.textContent = s.name;
@@ -881,6 +937,8 @@
     stageEl.classList.add('hidden');
     sessionView.classList.add('hidden');
     sessionView.classList.remove('terminal-mode');
+    sessionView.classList.remove('composer-overlay');
+    btnTuiInput.classList.add('hidden');
     setChatAvatar('claude-multi-session');
     btnSessionMenu.classList.add('hidden');
     btnCloseTerminal.classList.add('hidden');
@@ -907,6 +965,8 @@
     if (changed) {
       resetSessionState();
       restoreDraft(s.id);
+      historyIndex = -1;
+      historyDraft = '';
     }
     emptyStateEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
@@ -923,7 +983,12 @@
     loadCommands(s.id);
     loadGitStatus(s.id);
     refreshComposerFromServer(s.id);
-    requestAnimationFrame(focusTerminal);
+    requestAnimationFrame(() => {
+      focusTerminal();
+      // With the TUI input covered, keys must land in the composer; otherwise
+      // the user would type into something they cannot see.
+      if (sessionView.classList.contains('composer-overlay')) promptInput.focus();
+    });
     closeDrawer();
   }
 
@@ -964,6 +1029,7 @@
     closeMenus();
     btnCloseTerminal.classList.remove('hidden');
     sessionView.classList.add('terminal-mode');
+    applyComposerCover();
     terminalLabel.textContent = 'shell';
     renderHooksHint(null);
     permissionCards = [];
@@ -1494,7 +1560,7 @@
     if (untrusted) {
       frag.appendChild(make('p', 'permission-trust',
         '该工作目录尚未接受 workspace trust：权限卡片与 hooks 实时事件暂不可用。' +
-        '请打开终端接受信任，并在终端处理权限弹窗。'));
+        '请点上方「显示输入区」，在终端接受信任并处理权限弹窗。'));
     }
     for (const card of permissionCards) frag.appendChild(renderPermissionCard(card));
     permissionCardsEl.textContent = '';
@@ -1552,7 +1618,16 @@
       });
       removePermissionCard(id);
       setPermissionNote(decisionNote(decision), decision === 'timeout');
-      if (decision === 'terminal') focusTerminal();
+      if (decision === 'terminal') {
+        // The native dialog lives in the TUI input area, which the overlay
+        // keeps clipped; reveal it before focusing the grid.
+        if (composerCover) {
+          composerCover = false;
+          saveStoredBool(COMPOSER_COVER_KEY, composerCover);
+          applyComposerCover();
+        }
+        focusTerminal();
+      }
       await refreshSessions();
     } catch (err) {
       if (err.status === 404 || err.status === 409) {
@@ -2151,7 +2226,42 @@
     promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
   }
 
+  // ↑/↓ recall previously sent prompts for the current view. Typing exits
+  // history browsing; the draft typed before recalling comes back on ↓.
+  function recallHistory(dir) {
+    const list = promptHistory.get(currentKey) || [];
+    if (!list.length) return false;
+    if (historyIndex < 0) {
+      if (dir > 0) return false;
+      historyDraft = promptInput.value;
+      historyIndex = list.length - 1;
+    } else {
+      historyIndex += dir;
+      if (historyIndex >= list.length) {
+        historyIndex = -1;
+        promptInput.value = historyDraft;
+        autoGrowPrompt();
+        return true;
+      }
+      if (historyIndex < 0) historyIndex = 0;
+    }
+    promptInput.value = list[historyIndex];
+    autoGrowPrompt();
+    const pos = promptInput.value.length;
+    promptInput.setSelectionRange(pos, pos);
+    return true;
+  }
+
+  function pushHistory(key, text) {
+    if (!key || !text) return;
+    const list = promptHistory.get(key) || [];
+    if (list[list.length - 1] !== text) list.push(text);
+    while (list.length > 100) list.shift();
+    promptHistory.set(key, list);
+  }
+
   promptInput.addEventListener('input', () => {
+    historyIndex = -1;
     autoGrowPrompt();
     updateCommandPopup();
   });
@@ -2179,6 +2289,15 @@
       if (ev.key === 'Escape') {
         ev.preventDefault();
         hideCommandPopup();
+        return;
+      }
+    }
+    if (!ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey
+        && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')
+        && promptInput.selectionStart === promptInput.selectionEnd
+        && (historyIndex >= 0 || promptInput.value === '')) {
+      if (recallHistory(ev.key === 'ArrowUp' ? -1 : 1)) {
+        ev.preventDefault();
         return;
       }
     }
@@ -2241,6 +2360,8 @@
     }
     if (!text.trim()) return;
     const id = currentId;
+    const sentKey = 'm:' + id;
+    const sentText = text;
     sendingPrompt = true;
     updateSendState();
     promptError.textContent = '';
@@ -2262,6 +2383,7 @@
         autoGrowPrompt();
         clearAttachments();
       }
+      pushHistory(sentKey, sentText);
       // The Transcript is written asynchronously; catch it after the TUI has
       // echoed the prompt and the model has started answering.
       setTimeout(() => {
@@ -2343,6 +2465,7 @@
     if (!termAdapter || !terminalVisible()) return;
     const size = termAdapter.fit();
     if (!size) return;
+    updateClipHeight();
     if (size.cols !== lastCols || size.rows !== lastRows) {
       lastCols = size.cols;
       lastRows = size.rows;
@@ -2437,6 +2560,70 @@
     if (termAdapter) termAdapter.search(termSearch.value, 1);
   });
 
+  // ---------- copy terminal text ----------
+
+  let copyStatusTimer = null;
+
+  function flashCopyStatus(text, ok) {
+    if (!copyStatus) return;
+    copyStatus.textContent = text;
+    copyStatus.classList.toggle('error', !ok);
+    copyStatus.classList.remove('hidden');
+    if (copyStatusTimer) clearTimeout(copyStatusTimer);
+    copyStatusTimer = setTimeout(() => copyStatus.classList.add('hidden'), 1500);
+  }
+
+  // execCommand still works over plain HTTP, where navigator.clipboard is
+  // undefined because the page is not a secure context.
+  function legacyCopy(text) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    area.remove();
+    flashCopyStatus(ok ? '已复制' : '复制失败', ok);
+  }
+
+  function copyTerminalText() {
+    if (!termAdapter) return;
+    // A selection is what the user pointed at; otherwise copy what is on
+    // screen. Rows clipped below the pane (the TUI input strip) are left out.
+    const skip = sessionView.classList.contains('composer-overlay') ? TUI_CLIP_ROWS : 0;
+    const text = (termAdapter.selectionText() || termAdapter.visibleText(skip) || '')
+      .replace(/\s+$/, '');
+    if (!text) return;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(
+        () => flashCopyStatus('已复制', true),
+        () => legacyCopy(text)
+      );
+    } else {
+      legacyCopy(text);
+    }
+  }
+
+  btnCopyTerm.addEventListener('click', copyTerminalText);
+
+  // With the TUI input covered, clicking the terminal must not move keyboard
+  // focus into the hidden input; the composer stays the input.
+  termEl.addEventListener('click', () => {
+    if (sessionView.classList.contains('composer-overlay')) promptInput.focus();
+  });
+
+  btnTuiInput.addEventListener('click', () => {
+    composerCover = !composerCover;
+    saveStoredBool(COMPOSER_COVER_KEY, composerCover);
+    applyComposerCover();
+    if (currentKind !== 'managed') return;
+    if (composerCover) promptInput.focus();
+    else focusTerminal();
+  });
+
   // ---------- websocket ----------
 
   function sendInput(text) {
@@ -2461,6 +2648,10 @@
       if (socket !== ws) return;
       reconnectAttempt = 0;
       setConn('已连接', 'ok');
+      // A fit that ran before this socket opened could not report its size.
+      // The attaching client owns Terminal Size, so always announce it.
+      lastCols = 0;
+      lastRows = 0;
       if (terminalVisible()) doFit();
     };
 
