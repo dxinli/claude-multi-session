@@ -2135,17 +2135,9 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
 }
 .term-close { width: 20px; height: 20px; margin: 0; padding: 0; flex: 0 0 20px; }
 
+.terminal-mode .composer,
 .terminal-mode .permission-shelf,
 .terminal-mode .hooks-hint { display: none; }
-
-/* A Shell Terminal reuses the Composer's card, but only the plain textarea and
-   the send button apply to a shell. */
-.terminal-mode .composer-toolbar,
-.terminal-mode .composer-bar .chip,
-.terminal-mode .composer-bar .ctx-meter,
-.terminal-mode .composer-foot,
-.terminal-mode .command-pop,
-.terminal-mode .attachments { display: none; }
 
 .empty-actions { display: flex; gap: 8px; justify-content: center; }
 .empty-actions button {
