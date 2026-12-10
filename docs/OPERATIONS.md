@@ -177,6 +177,14 @@ claude update
 - **重启**：顶栏会话菜单的“重启”与“新对话”。“重启”用 `--resume` 接着原对话；“新对话”换新的 **Claude Session ID**，从空对话开始。运行中的会话不能重启；收养会话只提供“新对话”。
 - 侧栏每 5 秒刷新；服务重启后列表来自 `sessions.json`。
 
+## 纯终端（Shell Terminal）
+
+- 新建：标题栏的终端图标，或空状态里的「新建终端」。新终端默认使用当前 **Session** 的 **Working Directory**；没有选中会话时使用配置 roots 的第一个目录。
+- 侧栏 **Terminals** 分组列出终端名、cwd 与状态；点击进入全页 shell，没有 Composer、权限货架或 hooks 提示。行尾 ✕ 或聊天头部 ✕ 关闭终端（确认后 kill tmux）。
+- 终端在独立的 tmux 会话 `cmst_<id>` 中运行 `$SHELL -l`，元数据存在 `<stateDir>/terminals.json`。服务重启后仍按 tmux 会话恢复；刷新页面会重连并回放 scrollback。
+- 与 Claude **Session** 完全隔离：不产生 hooks、不写 `sessions.json`、不出现在权限卡片或会话标签里；反之 Session 也不出现在 Terminals 列表。
+- 手工验收：新建终端，`cd` 到其他目录、运行 `ls` 与 `vim` 等全屏程序；开两个终端确认输出不串流；调整窗口与侧栏，确认 xterm 重新 fit；刷新页面确认回放；重启服务确认终端仍在；关闭确认 tmux 会话消失。
+
 ## 服务重启后会话的去向
 
 服务停止时 tmux 会话保持运行。下次启动时对账（`docs/DESIGN.md` §6）：
