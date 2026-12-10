@@ -53,6 +53,10 @@
           <path d="M4 6h16M4 12h16M4 18h16"></path>
         </svg>
       </button>
+      <div class="view-switch" role="tablist" aria-label="主视图">
+        <button id="btn-view-sessions" class="view-switch-btn active" type="button" role="tab" aria-selected="true">会话</button>
+        <button id="btn-view-tasks" class="view-switch-btn" type="button" role="tab" aria-selected="false">任务</button>
+      </div>
       <div id="session-tabs" class="session-tabs" role="tablist" aria-label="会话标签"></div>
       <button id="btn-tab-new" class="tab-new" type="button" title="新建会话" aria-label="新建会话">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
@@ -88,7 +92,7 @@
         </div>
 
         <div class="side-proj-head">
-          <span>Projects</span>
+          <span>工作目录</span>
           <span class="side-proj-actions">
             <button type="button" class="icon-only" title="全部展开" aria-label="全部展开" id="btn-expand-all">⌄</button>
             <button type="button" class="icon-only" title="全部收起" aria-label="全部收起" id="btn-collapse-all">⌃</button>
@@ -138,6 +142,46 @@
       </aside>
 
       <main class="main">
+        <section id="taskboard" class="taskboard hidden" aria-label="任务看板">
+          <header class="board-head">
+            <div class="board-head-left">
+              <div class="board-project-wrap">
+                <button id="board-project-btn" class="board-project" type="button"
+                        aria-haspopup="menu" aria-expanded="false">
+                  <span id="board-project-avatar" class="proj-avatar">T</span>
+                  <span id="board-project-name" class="board-project-name">任务看板</span>
+                  <span class="chev">⌄</span>
+                </button>
+                <div id="board-project-menu" class="menu-pop board-project-menu hidden" role="menu"></div>
+              </div>
+              <button id="board-docs-btn" class="icon-btn" type="button" title="项目文档" aria-label="项目文档">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                     stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19.5V6a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"></path>
+                  <path d="M8 7h7M8 11h7"></path>
+                </svg>
+              </button>
+            </div>
+            <div class="board-head-actions">
+              <input id="board-search" type="search" placeholder="搜索任务" aria-label="搜索任务" autocomplete="off">
+              <select id="board-priority" aria-label="按优先级筛选">
+                <option value="">全部优先级</option>
+                <option value="urgent">紧急</option>
+                <option value="high">高</option>
+                <option value="medium">中</option>
+                <option value="low">低</option>
+                <option value="none">无</option>
+              </select>
+              <input id="board-assignee" type="search" placeholder="负责人" aria-label="按负责人筛选" autocomplete="off">
+              <button id="board-new-task" class="primary" type="button">+ 新建任务</button>
+            </div>
+          </header>
+          <div id="board-stats" class="board-stats"></div>
+          <p id="board-empty" class="board-empty hidden"></p>
+          <p id="board-error" class="error board-error"></p>
+          <div id="board-columns" class="board-columns" aria-label="任务列"></div>
+        </section>
+
         <section id="empty-state" class="empty-state">
           <div class="empty-inner">
             <h2>claude-multi-session</h2>
@@ -335,6 +379,112 @@
       </footer>
     </section>
 
+    <div id="task-drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+    <aside id="task-drawer" class="task-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="td-title">
+      <header class="drawer-head">
+        <div class="drawer-title-wrap">
+          <span id="td-identifier" class="task-id">TASK-1</span>
+          <h2 id="td-title" class="drawer-title">任务</h2>
+        </div>
+        <button id="td-close" class="icon-only" type="button" title="关闭" aria-label="关闭">✕</button>
+      </header>
+      <div class="drawer-body">
+        <div class="task-form-grid">
+          <label class="field"><span>状态</span><select id="td-status"></select></label>
+          <label class="field"><span>优先级</span><select id="td-priority"></select></label>
+          <label class="field"><span>负责人</span><input id="td-assignee" type="text" autocomplete="off"></label>
+          <label class="field"><span>分支</span><input id="td-branch" type="text" autocomplete="off"></label>
+          <label class="field"><span>开始日期</span><input id="td-start" type="date"></label>
+          <label class="field"><span>截止日期</span><input id="td-due" type="date"></label>
+          <label class="field"><span>父任务</span><select id="td-parent"><option value="">无</option></select></label>
+          <label class="field"><span>标签</span><input id="td-labels" type="text" placeholder="逗号分隔" autocomplete="off"></label>
+        </div>
+        <label class="field"><span>标题</span><input id="td-title-input" type="text" autocomplete="off"></label>
+        <label class="field"><span>描述（Markdown）</span><textarea id="td-description" rows="5"></textarea></label>
+        <div id="td-description-preview" class="md-preview"></div>
+        <label class="field"><span>阻塞任务（Ctrl/Cmd 多选）</span><select id="td-blockers" multiple size="4"></select></label>
+        <div class="drawer-actions">
+          <button id="td-save" class="primary" type="button">保存</button>
+          <button id="td-open-session" type="button">在会话中打开</button>
+          <button id="td-delete" class="danger" type="button">删除任务</button>
+          <span id="td-status-note" class="save-note" role="status"></span>
+        </div>
+        <section class="task-activity">
+          <h3>活动</h3>
+          <div id="td-activities" class="activity-list"></div>
+          <form id="td-comment-form" class="comment-form">
+            <textarea id="td-comment" rows="3" placeholder="写评论（支持 Markdown 表格）"></textarea>
+            <button type="submit" class="primary">评论</button>
+          </form>
+        </section>
+      </div>
+    </aside>
+
+    <div id="task-modal-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
+    <section id="task-modal" class="new-modal hidden" role="dialog" aria-modal="true" aria-labelledby="task-modal-title">
+      <header class="new-modal-head">
+        <h2 id="task-modal-title">新建任务</h2>
+        <button id="task-modal-close" class="icon-only" type="button" title="关闭" aria-label="关闭">✕</button>
+      </header>
+      <div class="new-modal-body">
+        <p id="task-modal-project" class="board-hint"></p>
+        <label class="field"><span>标题</span><input id="tm-title" type="text" autocomplete="off"></label>
+        <label class="field"><span>描述（Markdown）</span><textarea id="tm-description" rows="4"></textarea></label>
+        <div class="new-modal-options">
+          <label class="field"><span>状态</span><select id="tm-status"></select></label>
+          <label class="field"><span>优先级</span><select id="tm-priority"></select></label>
+          <label class="field"><span>负责人</span><input id="tm-assignee" type="text" autocomplete="off"></label>
+          <label class="field"><span>标签</span><input id="tm-labels" type="text" placeholder="逗号分隔" autocomplete="off"></label>
+          <label class="field"><span>开始日期</span><input id="tm-start" type="date"></label>
+          <label class="field"><span>截止日期</span><input id="tm-due" type="date"></label>
+        </div>
+        <label class="field"><span>分支</span><input id="tm-branch" type="text" autocomplete="off"></label>
+        <p id="tm-error" class="error"></p>
+      </div>
+      <footer class="new-modal-foot">
+        <span class="rp-spacer"></span>
+        <button id="tm-cancel" type="button">取消</button>
+        <button id="tm-create" class="primary" type="button">创建任务</button>
+      </footer>
+    </section>
+
+    <div id="project-modal-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
+    <section id="project-modal" class="new-modal hidden" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
+      <header class="new-modal-head">
+        <h2 id="project-modal-title">创建项目</h2>
+        <button id="project-modal-close" class="icon-only" type="button" title="关闭" aria-label="关闭">✕</button>
+      </header>
+      <div class="new-modal-body">
+        <label class="field"><span>项目名</span><input id="pm-name" type="text" autocomplete="off"></label>
+        <label class="field"><span>任务前缀</span><input id="pm-key" type="text" placeholder="留空自动生成，2–6 位大写字母/数字" autocomplete="off"></label>
+        <label class="field"><span>工作目录</span><input id="pm-path" type="text" list="new-cwd-list" placeholder="/absolute/path" autocomplete="off" spellcheck="false"></label>
+        <p id="pm-error" class="error"></p>
+      </div>
+      <footer class="new-modal-foot">
+        <span class="rp-spacer"></span>
+        <button id="pm-cancel" type="button">取消</button>
+        <button id="pm-save" class="primary" type="button">保存</button>
+      </footer>
+    </section>
+
+    <div id="docs-modal-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
+    <section id="docs-modal" class="new-modal docs-modal hidden" role="dialog" aria-modal="true" aria-labelledby="docs-title">
+      <header class="new-modal-head">
+        <h2 id="docs-title">项目文档</h2>
+        <button id="docs-close" class="icon-only" type="button" title="关闭" aria-label="关闭">✕</button>
+      </header>
+      <div class="new-modal-body">
+        <label class="field"><span>README（Markdown）</span><textarea id="docs-text" rows="12"></textarea></label>
+        <div id="docs-preview" class="md-preview docs-preview"></div>
+        <p id="docs-error" class="error"></p>
+      </div>
+      <footer class="new-modal-foot">
+        <span class="rp-spacer"></span>
+        <button id="docs-cancel" type="button">取消</button>
+        <button id="docs-save" class="primary" type="button">保存</button>
+      </footer>
+    </section>
+
     <div id="settings-backdrop" class="settings-backdrop hidden" aria-hidden="true"></div>
     <section id="settings" class="settings hidden" aria-label="设置">
       <h2 class="settings-title">设置</h2>
@@ -384,7 +534,10 @@
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/addon-fit/addon-fit.js"></script>
   <script src="vendor/addon-search/addon-search.js"></script>
+  <script src="vendor/marked/marked.min.js"></script>
+  <script src="vendor/purify/purify.min.js"></script>
   <script src="terminal.js"></script>
+  <script src="taskboard.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
