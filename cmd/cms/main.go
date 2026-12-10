@@ -18,6 +18,7 @@ import (
 	"github.com/dxinli/claude-multi-session/internal/config"
 	"github.com/dxinli/claude-multi-session/internal/server"
 	"github.com/dxinli/claude-multi-session/internal/session"
+	"github.com/dxinli/claude-multi-session/internal/terminal"
 	"github.com/dxinli/claude-multi-session/internal/tmux"
 	"github.com/dxinli/claude-multi-session/web"
 )
@@ -79,11 +80,12 @@ func run() error {
 		}
 	}
 
+	runner := &tmux.Runner{
+		SocketName: socket,
+		ConfigPath: tmuxConf,
+	}
 	mgr, err := session.NewManager(session.Options{
-		Runner: &tmux.Runner{
-			SocketName: socket,
-			ConfigPath: tmuxConf,
-		},
+		Runner:      runner,
 		StateDir:    cfg.StateDir,
 		ProjectsDir: cfg.ProjectsDir,
 		Logger:      loggerAdapter{logger},
@@ -102,11 +104,23 @@ func run() error {
 	}
 	mgr.StartMaintenance()
 
+	termMgr, err := terminal.NewManager(terminal.Options{
+		Runner:   runner,
+		StateDir: cfg.StateDir,
+		Logger:   loggerAdapter{logger},
+	})
+	if err != nil {
+		return fmt.Errorf("初始化终端管理失败: %w", err)
+	}
+	if err := termMgr.Reconcile(context.Background()); err != nil {
+		logger.Error("终端对账失败，终端列表可能不反映 tmux", "err", err)
+	}
+
 	webFS, err := fs.Sub(web.FS, ".")
 	if err != nil {
 		return err
 	}
-	srv := server.New(&cfg, mgr, webFS, logger)
+	srv := server.New(&cfg, mgr, webFS, logger, termMgr)
 	addr := fmt.Sprintf("%s:%d", *addrFlag, cfg.Port)
 	if err := srv.Listen(addr); err != nil {
 		var pue *server.PortInUseError
@@ -130,6 +144,7 @@ func run() error {
 	case err := <-serveErr:
 		if err != nil {
 			mgr.Shutdown()
+			termMgr.Shutdown()
 			return fmt.Errorf("服务异常退出: %w", err)
 		}
 	}
@@ -141,6 +156,7 @@ func run() error {
 	}
 	// tmux sessions keep running: a restart must not lose them.
 	mgr.Shutdown()
+	termMgr.Shutdown()
 	logger.Info("已关闭")
 	return nil
 }

@@ -23,6 +23,7 @@ import (
 	cmsgit "github.com/dxinli/claude-multi-session/internal/git"
 	"github.com/dxinli/claude-multi-session/internal/hooks"
 	"github.com/dxinli/claude-multi-session/internal/session"
+	"github.com/dxinli/claude-multi-session/internal/terminal"
 	"github.com/dxinli/claude-multi-session/internal/transcript"
 )
 
@@ -45,9 +46,12 @@ const (
 type Server struct {
 	cfg *config.Config
 	mgr *session.Manager
-	web fs.FS
-	log *slog.Logger
-	mux *http.ServeMux
+	// terminals owns plain shell Terminals. It is optional so existing tests
+	// that only exercise Sessions can construct a Server without one.
+	terminals *terminal.Manager
+	web       fs.FS
+	log       *slog.Logger
+	mux       *http.ServeMux
 	// hub fans hook events out to the page's /api/events connections.
 	hub *eventHub
 	// permissions holds PermissionRequest cards waiting for a page decision.
@@ -67,8 +71,9 @@ type Server struct {
 	updateMu sync.Mutex
 }
 
-// New wires the routes.
-func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logger) *Server {
+// New wires the routes. The optional terminal manager enables the plain-shell
+// Terminal API; callers that only need Sessions can omit it.
+func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logger, terminals ...*terminal.Manager) *Server {
 	s := &Server{
 		cfg:               cfg,
 		mgr:               mgr,
@@ -79,6 +84,9 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 		permissions:       newPermissionRegistry(),
 		git:               &cmsgit.Runner{},
 		permissionTimeout: defaultPermissionTimeout,
+	}
+	if len(terminals) > 0 {
+		s.terminals = terminals[0]
 	}
 
 	s.mux.HandleFunc("POST /api/login", s.handleLogin)
@@ -110,6 +118,13 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("POST /api/claude/update", s.auth(http.HandlerFunc(s.handleClaudeUpdate)))
 	s.mux.Handle("GET /api/ws", s.auth(http.HandlerFunc(s.handleWS)))
 	s.mux.Handle("GET /api/events", s.auth(http.HandlerFunc(s.handleEvents)))
+	if s.terminals != nil {
+		s.mux.Handle("GET /api/terminals", s.auth(http.HandlerFunc(s.handleListTerminals)))
+		s.mux.Handle("POST /api/terminals", s.auth(http.HandlerFunc(s.handleCreateTerminal)))
+		s.mux.Handle("DELETE /api/terminals/{id}", s.auth(http.HandlerFunc(s.handleDeleteTerminal)))
+		s.mux.Handle("POST /api/terminals/{id}/input", s.auth(http.HandlerFunc(s.handleTerminalInput)))
+		s.mux.Handle("GET /api/terminals/{id}/ws", s.auth(http.HandlerFunc(s.handleTerminalWS)))
+	}
 	s.mux.Handle("GET /", noCache(http.FileServer(http.FS(web))))
 	return s
 }
@@ -543,6 +558,17 @@ type inputRequest struct {
 // the WebSocket input frame, so the page can send a prompt without opening the
 // terminal pane.
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.mgr.Get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
+		return
+	}
+	s.writeAttachInput(w, r, sess)
+}
+
+// writeAttachInput is the shared Prompt Box input path for Sessions and
+// Terminals: base64 bytes go to the Attach PTY.
+func (s *Server) writeAttachInput(w http.ResponseWriter, r *http.Request, target attachTarget) {
 	var req inputRequest
 	body := http.MaxBytesReader(w, r.Body, maxInputBodyBytes)
 	if err := json.NewDecoder(body).Decode(&req); err != nil {
@@ -567,12 +593,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "输入过大")
 		return
 	}
-	sess, ok := s.mgr.Get(r.PathValue("id"))
-	if !ok {
-		writeError(w, http.StatusNotFound, session.ErrNotFound.Error())
-		return
-	}
-	if err := sess.WriteInput(data); err != nil {
+	if err := target.WriteInput(data); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}

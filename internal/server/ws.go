@@ -37,6 +37,17 @@ type serverMessage struct {
 	ExitCode int    `json:"exitCode,omitempty"`
 }
 
+// attachTarget is the small surface a Session or a Terminal exposes to an
+// Attach WebSocket.
+type attachTarget interface {
+	Subscribe() (*session.Subscriber, []byte)
+	Unsubscribe(*session.Subscriber)
+	WriteInput([]byte) error
+	Resize(cols, rows int) error
+	Done() <-chan struct{}
+	ExitCode() int
+}
+
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("session")
 	sess, ok := s.mgr.Get(id)
@@ -44,7 +55,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "会话不存在")
 		return
 	}
+	s.serveAttach(w, r, sess)
+}
 
+// serveAttach runs one Attach WebSocket. Sessions and Terminals share the frame
+// shape: scrollback replay first, then live output, input/resize from the
+// client, and a final exit frame.
+func (s *Server) serveAttach(w http.ResponseWriter, r *http.Request, target attachTarget) {
 	// The Origin must name the request Host. coder/websocket's own check is
 	// disabled below because this check covers the same rule explicitly.
 	if !sameOrigin(r) {
@@ -64,8 +81,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	sub, snapshot := sess.Subscribe()
-	defer sess.Unsubscribe(sub)
+	sub, snapshot := target.Subscribe()
+	defer target.Unsubscribe(sub)
 
 	// websocket.Conn allows one writer at a time; the replay, the live stream,
 	// and the exit frame all go through this lock.
@@ -120,19 +137,14 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer close(readerDone)
 		defer cancel()
-		s.readClient(ctx, c, sess)
+		s.readClient(ctx, c, target)
 	}()
 
 	select {
 	case <-ctx.Done():
-	case <-sess.Done():
+	case <-target.Done():
 		ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
-		info := sess.Info()
-		code := 0
-		if info.ExitCode != nil {
-			code = *info.ExitCode
-		}
-		_ = write(ctx2, serverMessage{Type: "exit", ExitCode: code})
+		_ = write(ctx2, serverMessage{Type: "exit", ExitCode: target.ExitCode()})
 		cancel2()
 	}
 
@@ -143,7 +155,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // readClient handles input and resize frames until the client goes away.
-func (s *Server) readClient(ctx context.Context, c *websocket.Conn, sess *session.Session) {
+func (s *Server) readClient(ctx context.Context, c *websocket.Conn, target attachTarget) {
 	for {
 		// A client that sends no frame for a while is liveness-checked with a
 		// ping; a dead connection then closes instead of lingering.
@@ -174,11 +186,11 @@ func (s *Server) readClient(ctx context.Context, c *websocket.Conn, sess *sessio
 			if err != nil {
 				continue
 			}
-			if err := sess.WriteInput(b); err != nil {
+			if err := target.WriteInput(b); err != nil {
 				return
 			}
 		case "resize":
-			if err := sess.Resize(msg.Cols, msg.Rows); err != nil {
+			if err := target.Resize(msg.Cols, msg.Rows); err != nil {
 				return
 			}
 		}

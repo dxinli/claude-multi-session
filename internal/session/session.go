@@ -563,6 +563,17 @@ func (s *Session) Done() <-chan struct{} {
 	return s.exitCh
 }
 
+// ExitCode returns 0 while the Session is running, the recorded code after it
+// exits. The Attach WebSocket uses it for the final frame.
+func (s *Session) ExitCode() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.meta.ExitCode != nil {
+		return *s.meta.ExitCode
+	}
+	return 0
+}
+
 // broadcast appends Live Output and fans it out. The lock is held only for the
 // ring write and non-blocking sends: a slow Attach drops chunks, never blocks.
 func (s *Session) broadcast(p []byte) {
