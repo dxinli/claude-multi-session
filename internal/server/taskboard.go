@@ -225,8 +225,7 @@ func (s *Server) handleOpenTaskSession(w http.ResponseWriter, r *http.Request) {
 		s.writeTaskboardError(w, err)
 		return
 	}
-	name := strings.TrimSpace(task.Identifier + " " + task.Title)
-	name = truncateRunes(name, 60)
+	name := sessionNameForTask(task.Identifier, task.Title)
 	sess, err := s.mgr.CreateWithOptions(r.Context(), session.CreateOptions{
 		Name: name,
 		Cwd:  project.WorkspacePath,
@@ -267,6 +266,16 @@ func (s *Server) writeTaskboardError(w http.ResponseWriter, err error) {
 		s.log.Error("任务看板请求失败", "err", err)
 		writeError(w, http.StatusInternalServerError, "任务看板内部错误")
 	}
+}
+
+// sessionNameForTask builds a tmux-safe Session Name from a Task Identifier
+// and title. tmux treats ':' and '.' as target separators, so they cannot
+// appear in a Session Name.
+func sessionNameForTask(identifier, title string) string {
+	name := strings.TrimSpace(identifier + " " + title)
+	name = strings.NewReplacer(":", "-", ".", "-", "\r", " ", "\n", " ", "\x00", "").Replace(name)
+	name = strings.Join(strings.Fields(name), " ")
+	return truncateRunes(name, 60)
 }
 
 func truncateRunes(s string, n int) string {

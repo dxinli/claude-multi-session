@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -252,5 +253,15 @@ exited:
 	}
 	if opened.Action != "exited" || opened.Session["id"] != sessionID {
 		t.Fatalf("open exited = %+v", opened)
+	}
+}
+
+func TestSessionNameForTask(t *testing.T) {
+	name := sessionNameForTask("CMS-1", "修复 v1.2: 搜索")
+	if strings.ContainsAny(name, ":.") {
+		t.Fatalf("session name %q contains a tmux separator", name)
+	}
+	if !strings.Contains(name, "CMS-1") {
+		t.Fatalf("session name %q lost the identifier", name)
 	}
 }
