@@ -572,6 +572,39 @@ func (m *Manager) removeHookSettings(id string) {
 	}
 }
 
+// Images returns the newest prompt images on a Session's active branch,
+// newest first. An unknown Session is ErrNotFound; a Session without a
+// transcript simply has no images.
+func (m *Manager) Images(id string, limit int) ([]transcript.PromptImage, error) {
+	s, ok := m.Get(id)
+	if !ok {
+		return nil, ErrNotFound
+	}
+	meta := s.Meta()
+	return transcript.BuildImages(transcript.Options{
+		ProjectsDir: m.opts.ProjectsDir,
+		Cwd:         meta.Cwd,
+		SessionID:   meta.ClaudeSessionID,
+		Limit:       limit,
+	}), nil
+}
+
+// Image returns one prompt image's decoded bytes and media type. The Session
+// must still exist and the image must be on its active branch; anything else
+// is transcript.ErrImageNotFound.
+func (m *Manager) Image(id, imageID string) ([]byte, string, error) {
+	s, ok := m.Get(id)
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	meta := s.Meta()
+	path, err := transcript.Locate(m.opts.ProjectsDir, meta.Cwd, meta.ClaudeSessionID)
+	if err != nil {
+		return nil, "", transcript.ErrImageNotFound
+	}
+	return transcript.ReadImage(path, imageID)
+}
+
 // Timeline reads a Session's Transcript and returns one render-ready page.
 // A missing transcript is not an error: the page gets an unavailable Timeline
 // with a reason. Only an unknown Session returns ErrNotFound.

@@ -1626,6 +1626,153 @@ button.cwd-head:hover { background: var(--accent-dim); }
 .copy-status { color: var(--ok); font-size: 10.5px; }
 .copy-status.error { color: var(--danger); }
 
+/* ---------- prompt image strip ---------- */
+
+.image-strip {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+.image-strip-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.image-strip-head:hover { background: var(--accent-dim); color: var(--text); }
+.image-strip-title { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; }
+.image-strip-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 9.5px;
+  line-height: 15px;
+  text-align: center;
+}
+.image-strip-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.image-strip-head .chev { transition: transform 0.12s ease; }
+.image-strip.collapsed .image-strip-head .chev { transform: rotate(-90deg); }
+.image-strip-body { padding: 0 10px 7px; }
+.image-strip.collapsed .image-strip-body { display: none; }
+.image-thumbs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.image-thumb {
+  flex: 0 0 auto;
+  width: 72px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--term-bg);
+  cursor: zoom-in;
+}
+.image-thumb:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.image-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 56px;
+  background: var(--scrim);
+  backdrop-filter: blur(2px);
+}
+.image-viewer-figure {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.image-viewer img {
+  max-width: min(92vw, 1400px);
+  max-height: calc(100vh - 110px);
+  max-height: calc(100dvh - 110px);
+  border-radius: 8px;
+  background: var(--term-bg);
+  box-shadow: var(--shadow);
+  object-fit: contain;
+}
+.image-viewer-caption {
+  margin: 0;
+  max-width: 80vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: 11.5px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.image-viewer-close,
+.image-viewer-nav {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: rgba(0, 0, 0, 0.42);
+  color: #fff;
+}
+.image-viewer-close {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  font-size: 15px;
+}
+.image-viewer-nav {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-size: 24px;
+  line-height: 1;
+}
+.image-viewer-close:hover,
+.image-viewer-nav:hover { border-color: transparent; background: rgba(0, 0, 0, 0.64); }
+.image-viewer-nav:disabled { opacity: 0.35; cursor: default; }
+
+@media (max-width: 720px) {
+  .image-strip-hint { display: none; }
+  .image-thumb { width: 56px; height: 42px; }
+  .image-viewer { padding: 44px 8px 64px; gap: 0; }
+  .image-viewer img { max-width: 96vw; max-height: calc(100dvh - 150px); }
+  .image-viewer-nav { position: fixed; bottom: 16px; }
+  .image-viewer-nav.prev { left: 16px; }
+  .image-viewer-nav.next { right: 16px; }
+}
+
 /* ---------- responsive ---------- */
 
 @media (min-width: 1024px) {
@@ -2464,6 +2611,7 @@ body.resizing-dock, body.resizing-dock * { cursor: row-resize !important; }
 .term-close { width: 20px; height: 20px; margin: 0; padding: 0; flex: 0 0 20px; }
 
 .terminal-mode .composer,
+.terminal-mode .image-strip,
 .terminal-mode .permission-shelf { display: none; }
 
 .empty-actions { display: flex; gap: 8px; justify-content: center; }

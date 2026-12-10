@@ -115,6 +115,8 @@ func New(cfg *config.Config, mgr *session.Manager, web fs.FS, logger *slog.Logge
 	s.mux.Handle("POST /api/closed/{id}/reopen", s.auth(http.HandlerFunc(s.handleReopenClosed)))
 	s.mux.Handle("DELETE /api/closed/{id}", s.auth(http.HandlerFunc(s.handleDeleteClosed)))
 	s.mux.Handle("GET /api/sessions/{id}/timeline", s.auth(http.HandlerFunc(s.handleTimeline)))
+	s.mux.Handle("GET /api/sessions/{id}/images", s.auth(http.HandlerFunc(s.handleImages)))
+	s.mux.Handle("GET /api/sessions/{id}/images/{imageID}", s.auth(http.HandlerFunc(s.handleImage)))
 	s.mux.Handle("GET /api/sessions/{id}/git", s.auth(http.HandlerFunc(s.handleGitStatus)))
 	s.mux.Handle("GET /api/sessions/{id}/git/diff", s.auth(http.HandlerFunc(s.handleGitDiff)))
 	s.mux.Handle("GET /api/sessions/{id}/git/log", s.auth(http.HandlerFunc(s.handleGitLog)))
