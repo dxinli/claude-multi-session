@@ -142,6 +142,16 @@
   const btnCopyTerm = el('btn-copy-term');
   const copyStatus = el('copy-status');
   const btnTuiInput = el('btn-tui-input');
+  const imageStrip = el('image-strip');
+  const imageStripToggle = el('image-strip-toggle');
+  const imageStripCount = el('image-strip-count');
+  const imageThumbs = el('image-thumbs');
+  const imageViewer = el('image-viewer');
+  const imageViewerImg = el('image-viewer-img');
+  const imageViewerCaption = el('image-viewer-caption');
+  const imageViewerClose = el('image-viewer-close');
+  const imageViewerPrev = el('image-viewer-prev');
+  const imageViewerNext = el('image-viewer-next');
 
   // ---------- state ----------
 
@@ -171,6 +181,13 @@
   // It is a per-browser preference; the header toggle reveals the TUI input
   // temporarily for dialogs that only exist there (AskUserQuestion).
   const COMPOSER_COVER_KEY = 'cms.composerCover.v1';
+  // The Composer is hidden while its input UX is reworked (#70). The code is
+  // kept for a later ticket, but the TUI's own input box is the only prompt
+  // surface for now, so it must not be clipped.
+  const COMPOSER_ENABLED = false;
+  // The image strip remembers whether the user folded it away.
+  const IMAGE_STRIP_COLLAPSED_KEY = 'cms.imageStripCollapsed.v1';
+  let imageStripCollapsed = loadStoredBool(IMAGE_STRIP_COLLAPSED_KEY);
   // Rows of the TUI grid kept below the pane: the input box and its status
   // line, so the composer can replace them without covering the transcript.
   const TUI_CLIP_ROWS = 5;
@@ -884,7 +901,7 @@
     pollTimer = setInterval(async () => {
       await refreshSessions();
       if (currentId) {
-        refreshComposerFromServer(currentId);
+        refreshSessionMeta(currentId);
         loadGitStatus(currentId);
       }
     }, 5000);
@@ -920,12 +937,13 @@
 
   // applyComposerCover hides the TUI's input area below the pane. The dock
   // carries the composer, Key Bar and permission cards; revealing restores the
-  // normal fit so the TUI's own input box and dialogs are visible.
+  // normal fit so the TUI's own input box and dialogs are visible. While the
+  // Composer is disabled the TUI input is always the visible input surface.
   function applyComposerCover() {
-    const want = currentKind === 'managed' && composerCover;
+    const want = COMPOSER_ENABLED && currentKind === 'managed' && composerCover;
     const had = sessionView.classList.contains('composer-overlay');
     sessionView.classList.toggle('composer-overlay', want);
-    btnTuiInput.classList.toggle('hidden', currentKind !== 'managed');
+    btnTuiInput.classList.toggle('hidden', !COMPOSER_ENABLED || currentKind !== 'managed');
     btnTuiInput.textContent = composerCover ? '显示输入区' : '覆盖输入区';
     btnTuiInput.title = composerCover
       ? '显示 TUI 输入框（权限弹窗 / 选项界面）'
@@ -955,7 +973,7 @@
     // toggle(token, undefined) flips the class on every header refresh.
     sessionRestart.classList.toggle('hidden', s.state !== 'exited' || !!s.adopted);
     sessionFresh.classList.toggle('hidden', s.state !== 'exited');
-    promptForm.classList.remove('hidden');
+    if (COMPOSER_ENABLED) promptForm.classList.remove('hidden');
     renderPermissions();
     updateDocumentTitle();
   }
@@ -1071,6 +1089,7 @@
     updateComposerMeta();
     updateComposerFoot();
     renderPermissions();
+    resetImageState();
   }
 
   function showEmptyState() {
@@ -1147,7 +1166,7 @@
     connect('managed', s.id);
     loadPermissions(s.id);
     loadWorkspace();
-    refreshComposerFromServer(s.id);
+    refreshSessionMeta(s.id);
     requestAnimationFrame(() => {
       focusTerminal();
       // With the TUI input covered, keys must land in the composer; otherwise
@@ -1624,6 +1643,21 @@
         toggleSidebar();
         return;
       }
+    }
+    // The image viewer owns Escape and the arrow keys while it is open, and
+    // other keys must not reach the TUI behind it.
+    if (!imageViewer.classList.contains('hidden')) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeImageViewer();
+      } else if (ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        stepImageViewer(-1);
+      } else if (ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        stepImageViewer(1);
+      }
+      return;
     }
     if (ev.key !== 'Escape') return;
     // The terminal owns Escape: clearing the selection from under a focused
@@ -2893,6 +2927,152 @@
     }
   }
 
+  // refreshSessionMeta refreshes the small pieces the page reads from the
+  // transcript. The Composer is hidden for now, so only the image strip needs
+  // it; keeping one entry point avoids a second full transcript scan per poll.
+  function refreshSessionMeta(id) {
+    if (COMPOSER_ENABLED) refreshComposerFromServer(id);
+    refreshSessionImages(id);
+  }
+
+  // ---------- image strip ----------
+
+  // viewedImages is the current Session's prompt images, oldest first.
+  let viewedImages = [];
+  let imageSignature = '';
+  let imageSignatureFor = null;
+  let imageSeq = 0;
+  let viewerIndex = -1;
+
+  function imageURL(sessionId, imageId) {
+    return '/api/sessions/' + encodeURIComponent(sessionId) + '/images/' +
+      encodeURIComponent(imageId);
+  }
+
+  async function refreshSessionImages(id) {
+    if (!id) return;
+    const seq = ++imageSeq;
+    try {
+      const res = await api('/api/sessions/' + encodeURIComponent(id) + '/images');
+      if (currentId !== id || seq !== imageSeq) return;
+      const images = (res && Array.isArray(res.images)) ? res.images : [];
+      const signature = images.map((im) => im.id).join(',');
+      if (signature === imageSignature && imageSignatureFor === id) return;
+      imageSignature = signature;
+      imageSignatureFor = id;
+      renderImageStrip(images);
+    } catch (err) {
+      if (err.status === 401) handleAuthError(err);
+    }
+  }
+
+  function renderImageStrip(images) {
+    // The API returns newest first; the strip reads left to right in the order
+    // the images entered the conversation, with the newest at the right edge.
+    viewedImages = images.slice().reverse();
+    const show = viewedImages.length > 0 && currentKind === 'managed';
+    imageStrip.classList.toggle('hidden', !show);
+    imageStripCount.textContent = String(viewedImages.length);
+    if (!show) {
+      imageThumbs.textContent = '';
+      applyImageStripCollapse();
+      return;
+    }
+    imageThumbs.textContent = '';
+    for (let i = 0; i < viewedImages.length; i++) {
+      const im = viewedImages[i];
+      const btn = make('button', 'image-thumb');
+      btn.type = 'button';
+      btn.title = (im.message ? im.message + ' — ' : '') + '点击查看大图';
+      btn.setAttribute('aria-label', '查看第 ' + (i + 1) + ' 张图片');
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.alt = im.message || ('图片 ' + (i + 1));
+      img.src = imageURL(currentId, im.id);
+      btn.appendChild(img);
+      btn.addEventListener('click', () => openImageViewer(i));
+      imageThumbs.appendChild(btn);
+    }
+    applyImageStripCollapse();
+    // Newest is at the right; keep it visible without stealing focus from the
+    // terminal or the TUI's input box.
+    requestAnimationFrame(() => { imageThumbs.scrollLeft = imageThumbs.scrollWidth; });
+  }
+
+  function applyImageStripCollapse() {
+    imageStrip.classList.toggle('collapsed', imageStripCollapsed);
+    imageStripToggle.setAttribute('aria-expanded', imageStripCollapsed ? 'false' : 'true');
+  }
+
+  function toggleImageStrip() {
+    imageStripCollapsed = !imageStripCollapsed;
+    saveStoredBool(IMAGE_STRIP_COLLAPSED_KEY, imageStripCollapsed);
+    applyImageStripCollapse();
+    scheduleFit(0);
+    // The strip is a read-only side control; typing belongs in the TUI.
+    if (termAdapter) termAdapter.focus();
+  }
+
+  function resetImageState() {
+    imageSeq++;
+    imageSignature = '';
+    imageSignatureFor = null;
+    viewedImages = [];
+    closeImageViewer(false);
+    imageThumbs.textContent = '';
+    imageStrip.classList.add('hidden');
+    imageStripCount.textContent = '0';
+  }
+
+  function openImageViewer(index) {
+    if (!currentId || !viewedImages.length) return;
+    viewerIndex = Math.max(0, Math.min(index, viewedImages.length - 1));
+    showViewerImage();
+    imageViewer.classList.remove('hidden');
+    imageViewerClose.focus();
+  }
+
+  function showViewerImage() {
+    const im = viewedImages[viewerIndex];
+    if (!im) return;
+    imageViewerImg.src = imageURL(currentId, im.id);
+    imageViewerImg.alt = im.message || ('图片 ' + (viewerIndex + 1));
+    const bits = ['第 ' + (viewerIndex + 1) + ' / ' + viewedImages.length + ' 张'];
+    if (im.timestamp) bits.push(formatImageTime(im.timestamp));
+    if (im.message) bits.push(im.message);
+    imageViewerCaption.textContent = bits.join(' · ');
+    imageViewerCaption.title = bits.join('\n');
+    imageViewerPrev.disabled = viewerIndex <= 0;
+    imageViewerNext.disabled = viewerIndex >= viewedImages.length - 1;
+  }
+
+  function formatImageTime(value) {
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return value;
+    try {
+      return d.toLocaleString('zh-CN', { hour12: false });
+    } catch (e) {
+      return d.toISOString().replace('T', ' ').slice(0, 19);
+    }
+  }
+
+  function stepImageViewer(delta) {
+    if (imageViewer.classList.contains('hidden') || !viewedImages.length) return;
+    const next = viewerIndex + delta;
+    if (next < 0 || next >= viewedImages.length) return;
+    viewerIndex = next;
+    showViewerImage();
+  }
+
+  function closeImageViewer(focusTerm) {
+    if (imageViewer.classList.contains('hidden')) return;
+    imageViewer.classList.add('hidden');
+    imageViewerImg.removeAttribute('src');
+    viewerIndex = -1;
+    if (focusTerm !== false && terminalVisible()) focusTerminal();
+  }
+
   // setPermissionMode cycles with Shift+Tab until the transcript reports the
   // target. The TUI owns the cycle order, so the page verifies each step
   // instead of assuming a mode is one or two presses away.
@@ -3892,12 +4072,21 @@
   });
 
   btnTuiInput.addEventListener('click', () => {
+    if (!COMPOSER_ENABLED) return;
     composerCover = !composerCover;
     saveStoredBool(COMPOSER_COVER_KEY, composerCover);
     applyComposerCover();
     if (currentKind !== 'managed') return;
     if (composerCover) promptInput.focus();
     else focusTerminal();
+  });
+
+  imageStripToggle.addEventListener('click', toggleImageStrip);
+  imageViewerClose.addEventListener('click', () => closeImageViewer());
+  imageViewerPrev.addEventListener('click', () => stepImageViewer(-1));
+  imageViewerNext.addEventListener('click', () => stepImageViewer(1));
+  imageViewer.addEventListener('click', (ev) => {
+    if (ev.target === imageViewer) closeImageViewer();
   });
 
   // ---------- websocket ----------
@@ -4039,7 +4228,7 @@
         }
         setKeybarEnabled(false);
         refreshSessions();
-        if (currentKind === 'managed' && currentId) refreshComposerFromServer(currentId);
+        if (currentKind === 'managed' && currentId) refreshSessionMeta(currentId);
         break;
       }
       default:
@@ -4132,7 +4321,15 @@
       // /clear switched the conversation to a new transcript: read it now so
       // the context meter drops without waiting for the 5-second poll.
       if (msg.event && msg.event.hook_event_name === 'SessionStart' && msg.event.source === 'clear') {
-        refreshComposerFromServer(sid);
+        refreshSessionMeta(sid);
+      }
+      // A submitted prompt is the moment an image enters the transcript.
+      // Claude writes the line asynchronously, so give it a beat before the
+      // strip asks; the poll remains the fallback.
+      if (msg.event && msg.event.hook_event_name === 'UserPromptSubmit') {
+        setTimeout(() => {
+          if (currentId === sid) refreshSessionImages(sid);
+        }, 500);
       }
     }
 
@@ -4316,6 +4513,11 @@
   }
   applyAppearance();
   applySidebarVisibility();
+  if (COMPOSER_ENABLED) {
+    promptForm.classList.remove('hidden');
+    promptForm.removeAttribute('aria-hidden');
+  }
+  applyImageStripCollapse();
   showEmptyState();
   boot();
 })();

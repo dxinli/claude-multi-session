@@ -242,6 +242,19 @@
                 <button id="btn-tui-input" class="mini term-action hidden" type="button"
                         title="显示 TUI 输入框（权限弹窗 / 选项界面）">显示输入区</button>
               </div>
+              <div id="image-strip" class="image-strip hidden" aria-label="会话中插入的图片">
+                <button id="image-strip-toggle" class="image-strip-head" type="button"
+                        aria-expanded="true" title="展开或收起图片条">
+                  <span class="image-strip-title">图片
+                    <span id="image-strip-count" class="image-strip-count">0</span>
+                  </span>
+                  <span class="image-strip-hint">在 TUI 里粘贴的图片会出现在这里</span>
+                  <span id="image-strip-chev" class="chev">⌄</span>
+                </button>
+                <div id="image-strip-body" class="image-strip-body">
+                  <div id="image-thumbs" class="image-thumbs"></div>
+                </div>
+              </div>
               <div id="terminal" class="terminal"></div>
             </section>
 
@@ -274,7 +287,7 @@
                   <p id="permission-note" class="permission-note hidden" role="status"></p>
                 </section>
 
-                <form id="prompt-form" class="composer">
+                <form id="prompt-form" class="composer hidden" aria-hidden="true">
                   <div id="command-pop" class="command-pop hidden" role="listbox" aria-label="命令补全">
                     <div id="command-list" class="command-list"></div>
                   </div>
@@ -315,6 +328,20 @@
                     <span class="diffstat"><span id="composer-add" class="add">+0</span> <span id="composer-del" class="del">-0</span></span>
                   </div>
                 </form>
+              </div>
+
+              <div id="image-viewer" class="image-viewer hidden" role="dialog" aria-modal="true"
+                   aria-label="查看图片">
+                <button id="image-viewer-close" class="image-viewer-close" type="button"
+                        aria-label="关闭图片查看器">✕</button>
+                <button id="image-viewer-prev" class="image-viewer-nav prev" type="button"
+                        aria-label="上一张图片">‹</button>
+                <figure class="image-viewer-figure">
+                  <img id="image-viewer-img" alt="">
+                  <figcaption id="image-viewer-caption" class="image-viewer-caption"></figcaption>
+                </figure>
+                <button id="image-viewer-next" class="image-viewer-nav next" type="button"
+                        aria-label="下一张图片">›</button>
               </div>
           </section>
 
