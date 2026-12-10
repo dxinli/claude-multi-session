@@ -61,6 +61,14 @@
         </svg>
       </button>
       <div class="titlebar-actions">
+        <button id="btn-new-terminal" class="icon-btn" type="button" title="新建终端" aria-label="新建终端">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+               stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <path d="M7 9l3 3-3 3"></path>
+            <path d="M13 15h4"></path>
+          </svg>
+        </button>
         <button id="btn-theme" class="icon-btn" type="button" title="切换主题" aria-label="切换主题">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
                stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
@@ -101,6 +109,12 @@
         <p id="session-error" class="error list-error"></p>
         <nav id="session-groups" class="session-groups" aria-label="会话列表"></nav>
 
+        <div class="side-term-head">
+          <span>Terminals</span>
+          <span id="terminal-count" class="group-count">0</span>
+        </div>
+        <nav id="terminal-list" class="terminal-list" aria-label="终端列表"></nav>
+
         <section id="closed-section" class="closed-section hidden">
           <button id="closed-toggle" class="closed-head" type="button" aria-expanded="false">
             <span>最近关闭</span>
@@ -128,7 +142,10 @@
           <div class="empty-inner">
             <h2>claude-multi-session</h2>
             <p>选择左侧会话进入 Claude 终端；需要新会话时点击标题栏 +。</p>
-            <button id="btn-empty-new" class="primary" type="button">新建会话</button>
+            <div class="empty-actions">
+              <button id="btn-empty-new" class="primary" type="button">新建会话</button>
+              <button id="btn-empty-terminal" type="button">新建终端</button>
+            </div>
           </div>
         </section>
 
@@ -144,6 +161,7 @@
                 <span id="subtitle" class="subtitle"></span>
               </div>
               <div class="chat-actions">
+                <button id="btn-close-terminal" class="icon-btn hidden" type="button" title="关闭终端" aria-label="关闭终端">✕</button>
                 <div class="dropdown">
                   <button id="btn-session-menu" class="icon-btn hidden" title="会话操作" aria-label="会话操作"
                           aria-haspopup="menu" aria-expanded="false" aria-controls="session-menu">⋯</button>
@@ -160,7 +178,7 @@
 
             <section id="terminal-pane" class="terminal-main" aria-label="终端">
               <div class="term-tabs">
-                <span class="dock-label">claude</span>
+                <span id="terminal-label" class="dock-label">claude</span>
                 <span class="rp-spacer"></span>
                 <div class="pane-search">
                   <input id="term-search" type="search" placeholder="搜索终端输出" aria-label="搜索终端输出">

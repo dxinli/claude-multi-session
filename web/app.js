@@ -16,6 +16,7 @@
   const scrim = el('scrim');
   const btnCloseSidebar = el('btn-close-sidebar');
   const btnEmptyNew = el('btn-empty-new');
+  const btnEmptyTerminal = el('btn-empty-terminal');
   const emptyStateEl = el('empty-state');
   const newCwdList = el('new-cwd-list');
   const newModal = el('new-modal');
@@ -35,10 +36,14 @@
   const nmCreate = el('nm-create');
   const sessionError = el('session-error');
   const sessionGroups = el('session-groups');
+  const terminalList = el('terminal-list');
+  const terminalCount = el('terminal-count');
   const connEl = el('conn');
   const versionSideEl = el('claude-version-side');
 
   const btnMenu = el('btn-menu');
+  const btnNewTerminal = el('btn-new-terminal');
+  const btnCloseTerminal = el('btn-close-terminal');
   const titleEl = el('title');
   const subtitleEl = el('subtitle');
   const badgeEl = el('badge');
@@ -100,6 +105,7 @@
 
   const terminalPane = el('terminal-pane');
   const termEl = el('terminal');
+  const terminalLabel = el('terminal-label');
   const termSearch = el('term-search');
   const termSearchPrev = el('term-search-prev');
   const termSearchNext = el('term-search-next');
@@ -109,14 +115,17 @@
   // ---------- state ----------
 
   let sessions = [];
+  // terminals are plain shell panes; they have their own list and never appear
+  // in sessions or the permission shelf.
+  let terminals = [];
   // closed is the server's "最近关闭" list: metadata kept after an explicit
   // close so the conversation can be resumed (or started fresh) for 7 days.
   let closed = [];
   let roots = [];
   let currentId = null;
   let currentSession = null;
-  // currentKind is 'managed'; currentKey is 'm:<id>'. Both are cleared on the
-  // overview.
+  let currentTerminal = null;
+  // currentKind is 'managed' or 'terminal'; currentKey is 'm:<id>' or 't:<id>'.
   let currentKind = null;
   let currentKey = null;
   // sessionQuery filters the sidebar rows; the workspace tabs always show all
@@ -373,16 +382,19 @@
 
   async function boot() {
     try {
-      const [list, closedList, rootInfo] = await Promise.all([
+      const [list, closedList, termList, rootInfo] = await Promise.all([
         api('/api/sessions'),
         api('/api/closed'),
+        api('/api/terminals').catch(() => []),
         api('/api/roots').catch(() => ({ roots: [] }))
       ]);
       roots = (rootInfo && rootInfo.roots) || [];
       showApp();
       sessions = list || [];
       closed = closedList || [];
+      terminals = termList || [];
       updateCwdOptions();
+      renderTerminals();
       showEmptyState();
       loadClaudeInfo();
       startPolling();
@@ -581,6 +593,7 @@
       }
     }
     renderTabs();
+    renderTerminals();
   }
 
   // renderTabs draws the workspace tab strip. Every managed Session gets a tab.
@@ -722,14 +735,17 @@
 
   async function refreshSessions() {
     try {
-      const [list, closedList] = await Promise.all([
+      const [list, closedList, termList] = await Promise.all([
         api('/api/sessions'),
-        api('/api/closed')
+        api('/api/closed'),
+        api('/api/terminals').catch(() => [])
       ]);
       sessions = list || [];
       closed = closedList || [];
+      terminals = termList || [];
       updateCwdOptions();
       renderSidebar();
+      renderTerminals();
       renderClosed();
       if (currentKind === 'managed' && currentId) {
         const cur = sessions.find((s) => s.id === currentId);
@@ -740,6 +756,14 @@
           updateHeader(cur);
           // If a card is waiting but this page missed its event, restore it.
           if (cur.activity === 'needs_you' && !permissionCards.length) loadPermissions(cur.id);
+        }
+      } else if (currentKind === 'terminal' && currentTerminal) {
+        const cur = terminals.find((t) => t.id === currentTerminal.id);
+        if (!cur) {
+          showEmptyState();
+        } else {
+          currentTerminal = cur;
+          updateTerminalHeader(cur);
         }
       }
       updateDocumentTitle();
@@ -767,6 +791,9 @@
   }
 
   function updateHeader(s) {
+    sessionView.classList.remove('terminal-mode');
+    btnCloseTerminal.classList.add('hidden');
+    terminalLabel.textContent = 'claude';
     titleEl.textContent = s.name;
     subtitleEl.textContent = s.cwd;
     subtitleEl.title = s.cwd;
@@ -844,6 +871,7 @@
     saveDraft();
     currentId = null;
     currentSession = null;
+    currentTerminal = null;
     currentKind = null;
     currentKey = null;
     resetSessionState();
@@ -852,14 +880,18 @@
     emptyStateEl.classList.remove('hidden');
     stageEl.classList.add('hidden');
     sessionView.classList.add('hidden');
+    sessionView.classList.remove('terminal-mode');
     setChatAvatar('claude-multi-session');
     btnSessionMenu.classList.add('hidden');
+    btnCloseTerminal.classList.add('hidden');
+    terminalLabel.textContent = 'claude';
     badgeEl.classList.add('hidden');
     subtitleEl.textContent = '';
     titleEl.textContent = '会话';
     promptError.textContent = '';
     setKeybarEnabled(false);
     renderSidebar();
+    renderTerminals();
     renderClosed();
   }
 
@@ -871,6 +903,7 @@
     currentKey = managedKey(s);
     currentId = s.id;
     currentSession = s;
+    currentTerminal = null;
     if (changed) {
       resetSessionState();
       restoreDraft(s.id);
@@ -878,18 +911,64 @@
     emptyStateEl.classList.add('hidden');
     stageEl.classList.remove('hidden');
     sessionView.classList.remove('hidden');
+    sessionView.classList.remove('terminal-mode');
     setChatAvatar(s.cwd);
     updateHeader(s);
     renderSidebar();
+    renderTerminals();
     ensureTerm();
     setKeybarEnabled(true);
-    connect(s.id);
+    connect('managed', s.id);
     loadPermissions(s.id);
     loadCommands(s.id);
     loadGitStatus(s.id);
     refreshComposerFromServer(s.id);
     requestAnimationFrame(focusTerminal);
     closeDrawer();
+  }
+
+  // selectTerminal shows a plain shell. It reuses the same xterm adapter and
+  // Attach protocol as a Session but hides the composer and permission shelf.
+  function selectTerminal(t) {
+    if (!t) return;
+    if (currentKind === 'managed' && currentId) saveDraft();
+    const changed = currentKind !== 'terminal' || !currentTerminal || currentTerminal.id !== t.id;
+    currentKind = 'terminal';
+    currentKey = 't:' + t.id;
+    currentId = null;
+    currentSession = null;
+    currentTerminal = t;
+    if (changed) resetSessionState();
+    emptyStateEl.classList.add('hidden');
+    stageEl.classList.remove('hidden');
+    sessionView.classList.remove('hidden');
+    setChatAvatar(t.cwd);
+    updateTerminalHeader(t);
+    renderSidebar();
+    renderTerminals();
+    ensureTerm();
+    setKeybarEnabled(t.state !== 'exited');
+    connect('terminal', t.id);
+    requestAnimationFrame(focusTerminal);
+    closeDrawer();
+  }
+
+  function updateTerminalHeader(t) {
+    titleEl.textContent = t.name;
+    subtitleEl.textContent = t.cwd;
+    subtitleEl.title = t.cwd;
+    badgeEl.classList.remove('hidden');
+    badgeEl.textContent = t.state === 'exited' ? '已退出' : '运行中';
+    badgeEl.className = 'badge ' + (t.state === 'exited' ? 'exited' : 'running');
+    btnSessionMenu.classList.add('hidden');
+    closeMenus();
+    btnCloseTerminal.classList.remove('hidden');
+    sessionView.classList.add('terminal-mode');
+    terminalLabel.textContent = 'shell';
+    renderHooksHint(null);
+    permissionCards = [];
+    clearPermissionNote();
+    renderPermissions();
   }
 
   // ---------- recently closed ----------
@@ -923,11 +1002,83 @@
     return row;
   }
 
+  // ---------- shell terminals ----------
+
+  function renderTerminals() {
+    if (!terminalList) return;
+    terminalCount.textContent = String(terminals.length);
+    terminalList.textContent = '';
+    if (!terminals.length) {
+      terminalList.appendChild(make('p', 'sidebar-empty', '没有终端'));
+      return;
+    }
+    for (const t of terminals) {
+      const active = currentKind === 'terminal' && currentTerminal && currentTerminal.id === t.id;
+      const row = make('div', 'terminal-item' + (active ? ' active' : ''));
+      const main = make('button', 'term-main');
+      main.type = 'button';
+      main.title = t.cwd;
+      main.appendChild(make('span', 'dot ' + (t.state === 'exited' ? 'exited' : 'running')));
+      main.appendChild(make('span', 'term-name', t.name));
+      main.appendChild(make('span', 'term-cwd', t.cwd || '未知目录'));
+      main.addEventListener('click', () => selectTerminal(t));
+      row.appendChild(main);
+      const close = miniButton('✕', () => closeTerminalEntity(t));
+      close.classList.add('term-close', 'danger');
+      row.appendChild(close);
+      terminalList.appendChild(row);
+    }
+  }
+
+  async function createTerminal() {
+    sessionError.textContent = '';
+    const cwd = (currentSession && currentSession.cwd)
+      || (currentTerminal && currentTerminal.cwd)
+      || roots[0]
+      || '';
+    if (!cwd) {
+      sessionError.textContent = '先打开一个会话，或在配置里设置 roots';
+      return;
+    }
+    try {
+      const created = await api('/api/terminals', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cwd })
+      });
+      await refreshSessions();
+      const picked = terminals.find((t) => t.id === created.id) || created;
+      selectTerminal(picked);
+    } catch (err) {
+      if (!handleAuthError(err)) sessionError.textContent = '新建终端失败：' + err.message;
+    }
+  }
+
+  async function closeTerminalEntity(t) {
+    if (!t) return;
+    if (!window.confirm('关闭终端 “' + t.name + '”？\n\nshell 会被终止。')) return;
+    sessionError.textContent = '';
+    try {
+      await api('/api/terminals/' + encodeURIComponent(t.id), { method: 'DELETE' });
+      if (currentKind === 'terminal' && currentTerminal && currentTerminal.id === t.id) {
+        showEmptyState();
+      }
+      await refreshSessions();
+    } catch (err) {
+      if (!handleAuthError(err)) sessionError.textContent = '关闭终端失败：' + err.message;
+    }
+  }
+
   closedToggle.addEventListener('click', () => {
     closedOpen = !closedOpen;
     renderClosed();
   });
   btnEmptyNew.addEventListener('click', openNewModal);
+  btnEmptyTerminal.addEventListener('click', createTerminal);
+  btnNewTerminal.addEventListener('click', createTerminal);
+  btnCloseTerminal.addEventListener('click', () => {
+    if (currentTerminal) closeTerminalEntity(currentTerminal);
+  });
 
   // ---------- workspace chrome ----------
 
@@ -2294,12 +2445,14 @@
     }
   }
 
-  function connect(id) {
+  function connect(kind, id) {
     disconnect();
     attachEnded = false;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = proto + '://' + location.host + '/api/ws?session=' + encodeURIComponent(id);
-    const ws = new WebSocket(url);
+    const path = kind === 'terminal'
+      ? '/api/terminals/' + encodeURIComponent(id) + '/ws'
+      : '/api/ws?session=' + encodeURIComponent(id);
+    const ws = new WebSocket(proto + '://' + location.host + path);
     socket = ws;
     inReplay = true;
     setConn('连接中…', 'wait');
@@ -2322,7 +2475,7 @@
       if (socket !== ws) return;
       socket = null;
       setConn('已断开', 'bad');
-      scheduleReconnect(id);
+      scheduleReconnect(kind, id);
     };
 
     ws.onerror = () => {
@@ -2345,14 +2498,21 @@
     setConn('未连接', '');
   }
 
-  function scheduleReconnect(id) {
-    if (currentId !== id || reconnectTimer || attachEnded) return;
+  function connectionIsCurrent(kind, id) {
+    if (kind === 'terminal') {
+      return currentKind === 'terminal' && currentTerminal && currentTerminal.id === id;
+    }
+    return currentKind === 'managed' && currentId === id;
+  }
+
+  function scheduleReconnect(kind, id) {
+    if (!connectionIsCurrent(kind, id) || reconnectTimer || attachEnded) return;
     const delay = Math.min(30000, 1000 * Math.pow(2, reconnectAttempt));
     reconnectAttempt++;
     setConn('重连中（' + Math.round(delay / 1000) + ' 秒）', 'wait');
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      if (currentId === id) connect(id);
+      if (connectionIsCurrent(kind, id)) connect(kind, id);
     }, delay);
   }
 
@@ -2386,18 +2546,22 @@
         else bufferBytes(bytes);
         break;
       }
-      case 'exit':
+      case 'exit': {
+        const isTerminal = currentKind === 'terminal';
         attachEnded = true;
-        setConn('会话已退出', 'bad');
+        setConn(isTerminal ? '终端已退出' : '会话已退出', 'bad');
         if (reconnectTimer) {
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
         }
-        if (termAdapter) termAdapter.feed(new TextEncoder().encode('\r\n[会话已退出]\r\n'));
+        if (termAdapter) {
+          termAdapter.feed(new TextEncoder().encode('\r\n[' + (isTerminal ? '终端' : '会话') + '已退出]\r\n'));
+        }
         setKeybarEnabled(false);
         refreshSessions();
-        if (currentId) refreshComposerFromServer(currentId);
+        if (currentKind === 'managed' && currentId) refreshComposerFromServer(currentId);
         break;
+      }
       default:
         break;
     }
